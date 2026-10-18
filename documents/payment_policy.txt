@@ -1,0 +1,29 @@
+E-COMMERCE PAYMENT POLICY
+
+1. Payment Methods
+
+Customers may pay using the payment methods supported by the platform at checkout.
+
+Available payment methods may vary depending on location and transaction conditions.
+
+2. Payment Processing
+
+Payment authorization is performed when an order is placed.
+
+An order may be cancelled if payment authorization fails.
+
+3. Payment Status
+
+Customers can view the payment status associated with their order.
+
+A payment may be marked as successful, pending, failed, or refunded.
+
+4. Refunds
+
+Approved refunds are generally processed through the original payment method where possible.
+
+The time required for the refund to appear may vary depending on the payment provider or financial institution.
+
+5. Payment Security
+
+Customers should not share passwords, payment credentials, or authentication codes with other people.

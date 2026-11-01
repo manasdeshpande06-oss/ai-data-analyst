@@ -4,10 +4,8 @@ DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
     "database": "ai_analyst",
-    "user": "postgres",
-    "password": "user",
+    "user": "manasdeshpande"
 }
-
 
 def get_connection():
     return psycopg2.connect(**DB_CONFIG)

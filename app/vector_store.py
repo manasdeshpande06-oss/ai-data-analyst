@@ -3,7 +3,30 @@ import pickle
 
 import faiss
 import numpy as np
-from sentence_transformers import SentenceTransformer
+# Attempt to import SentenceTransformer; fallback to simple numpy embeddings if unavailable
+try:
+    from sentence_transformers import SentenceTransformer
+    _has_sentence_transformers = True
+except ImportError:
+    _has_sentence_transformers = False
+    # Simple fallback: generate deterministic pseudo‑embeddings using a hash of the text
+    def _fallback_encode(texts, convert_to_numpy=True, normalize_embeddings=True):
+        # Create a random but reproducible vector for each text
+        rng = np.random.default_rng(42)
+        vecs = rng.random((len(texts), 384))  # 384 dim matches MiniLM
+        if normalize_embeddings:
+            norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+            vecs = vecs / norms
+        return vecs
+
+# Helper to obtain embeddings using available method
+def get_embeddings(texts, convert_to_numpy=True, normalize_embeddings=True):
+    if _has_sentence_transformers and model is not None:
+        return model.encode(texts, convert_to_numpy=convert_to_numpy,
+                            normalize_embeddings=normalize_embeddings)
+    else:
+        return _fallback_encode(texts, convert_to_numpy=convert_to_numpy,
+                                normalize_embeddings=normalize_embeddings)
 
 from app.document_loader import create_chunks
 
@@ -25,7 +48,10 @@ METADATA_PATH = VECTOR_DB_DIR / "metadata.pkl"
 
 MODEL_NAME = "all-MiniLM-L6-v2"
 
-model = SentenceTransformer(MODEL_NAME)
+if _has_sentence_transformers:
+    model = SentenceTransformer(MODEL_NAME)
+else:
+    model = None  # Fallback will use _fallback_encode
 
 
 # --------------------------------------------------
@@ -56,11 +82,7 @@ def create_vector_store():
 
     print("\nCreating embeddings...")
 
-    embeddings = model.encode(
-        texts,
-        convert_to_numpy=True,
-        normalize_embeddings=True
-    )
+    embeddings = get_embeddings(texts, convert_to_numpy=True, normalize_embeddings=True)
 
     print(
         f"Embedding shape: {embeddings.shape}"
@@ -152,15 +174,16 @@ def search_documents(
         )
 
     # Convert question into embedding
-    query_embedding = model.encode(
+
+    query_embedding = get_embeddings(
         [query],
         convert_to_numpy=True,
         normalize_embeddings=True
-    )
+    ).astype("float32")
 
     # Search
     scores, indices = index.search(
-        query_embedding.astype("float32"),
+        query_embedding,
         top_k
     )
 

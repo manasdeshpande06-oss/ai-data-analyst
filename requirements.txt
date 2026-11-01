@@ -1,0 +1,8 @@
+fastapi
+pydantic
+uvicorn
+plotly
+faiss-cpu
+numpy
+ollama
+psycopg2-binary

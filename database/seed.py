@@ -8,13 +8,14 @@ import psycopg2
 fake = Faker("en_IN")
 random.seed(42)
 
+
 DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
     "database": "ai_analyst",
-    "user": "postgres",
-    "password": "user",
+    "user": "manasdeshpande"
 }
+
 
 
 def get_connection():

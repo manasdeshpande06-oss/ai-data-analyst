@@ -1,6 +1,18 @@
+# Environment variables
 .env
+.env.*
+
+# Python virtual environments
 venv/
 .venv/
+.venv312/
+
+# Python cache
 __pycache__/
-*.pyc
+*.py[cod]
+
+# Generated vector database
 vector_db/
+
+# Generated charts
+test_chart.html

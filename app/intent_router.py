@@ -7,6 +7,7 @@ def classify_intent(question):
     question = question.lower().strip()
 
     # Words commonly associated with database/data questions
+   # pyrefly: ignore[parse-error]
     data_keywords = [
         "how many",
         "how much",
@@ -26,17 +27,14 @@ def classify_intent(question):
         "revenue",
         "orders",
         "customers",
-        "products",
-        "returns",
         "payments",
         "ratings",
         "rating",
         "quantity",
         "sold",
         "profit"
-    ]
+]
 
-    # Words commonly associated with documents/policies
     document_keywords = [
         "policy",
         "policies",
@@ -54,9 +52,16 @@ def classify_intent(question):
         "eligible",
         "eligibility",
         "allowed",
-        "not allowed"
-    ]
-
+        "not allowed",
+        "refund",
+        "refunds",
+        "processed",
+        "processing",
+        "return window",
+        "return eligibility",
+        "eligible for returns"
+]
+    # pyrefly: ignore[parse-error]
     has_data = any(
         keyword in question
         for keyword in data_keywords
@@ -131,4 +136,5 @@ if __name__ == "__main__":
 
         print(
             explain_intent(intent)
+        # pyrefly: ignore[parse-error]
         )

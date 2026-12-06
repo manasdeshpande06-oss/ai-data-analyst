@@ -245,6 +245,33 @@ This project focuses on more than generating responses from an LLM. It brings to
 - **Modular backend architecture:** Separates intent routing, schema retrieval, SQL generation, query execution, and document retrieval.
 
 ---
+## Testing & Evaluation
+
+### Software Testing
+
+The application has undergone backend and integration testing across its core analytical workflows.
+
+| Component | Validation |
+|---|---|
+| Backend test suite | 16/16 tests passed |
+| Text-to-SQL | SQL generation, validation and execution verified |
+| Dataset selection | Dataset-scoped query execution verified |
+| CSV ingestion | Uploaded table discovery and analysis verified |
+| Dashboard APIs | Dataset-specific KPI and analytics endpoints verified |
+| RAG pipeline | Business policy document retrieval verified |
+| Frontend | Core dashboard and dataset-switching workflows manually verified |
+
+### AI Evaluation Framework
+
+The system's AI components can be evaluated across the following dimensions:
+
+- **SQL Correctness:** Compare generated query results against expected database results.
+- **Schema Retrieval:** Assess whether relevant tables and columns are retrieved for a question.
+- **RAG Relevance:** Evaluate the relevance of retrieved document chunks.
+- **Answer Faithfulness:** Verify that generated responses are grounded in retrieved context or query results.
+- **Intent Classification:** Evaluate routing performance across DATA, DOCUMENT, HYBRID and AMBIGUOUS categories.
+
+Formal quantitative AI evaluation benchmarks are not currently reported.
 
 ## Future Enhancements
 

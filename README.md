@@ -254,6 +254,35 @@ This project focuses on more than generating responses from an LLM. It brings to
 - Improved SQL explanations and query transparency.
 
 ---
+## Application Screenshots
+
+### Overview Dashboard
+
+Explore dataset-specific KPIs, analytical summaries, and interactive visualisations.
+
+![Overview Dashboard 1](<screenshots/Overview 1.png>)
+
+![Overview Dashboard 2](<screenshots/Overview 2.png>)
+
+### AI Analyst
+
+Ask questions in natural language and receive data-driven answers through the Text-to-SQL and RAG pipelines.
+
+![AI Analyst 1](<screenshots/AI Analyst 1.png>)
+
+![AI Analyst 2](<screenshots/Ai Analyst 2.png>)
+
+### Data Explorer
+
+Explore uploaded datasets and interact with their underlying data.
+
+![Data Explorer](screenshots/DataExplorer.png)
+
+### Business Insights
+
+Discover trends, patterns, and analytical insights from your selected dataset.
+
+![Business Insights](screenshots/BusinessInsights.png)
 
 ## About the Developer
 

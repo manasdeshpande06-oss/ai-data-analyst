@@ -93,13 +93,13 @@ CORRECTED SQL:
 """
 
 
-def generate_sql(question):
+def generate_sql(question, dataset=None):
     """
     Generate a safe PostgreSQL SELECT query
     from a natural-language business question.
     """
 
-    retrieved_schema = retrieve_relevant_tables(question)
+    retrieved_schema = retrieve_relevant_tables(question, dataset=dataset)
 
     if not retrieved_schema:
         return None
@@ -442,13 +442,13 @@ SQL:
     return sql
 
 
-def correct_sql(question, failed_sql, error_message):
+def correct_sql(question, failed_sql, error_message, dataset=None):
     """
     Correct SQL using the original question,
     database schema, and PostgreSQL error.
     """
 
-    retrieved_schema = retrieve_relevant_tables(question)
+    retrieved_schema = retrieve_relevant_tables(question, dataset=dataset)
 
     if not retrieved_schema:
         return None

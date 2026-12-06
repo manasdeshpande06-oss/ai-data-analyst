@@ -7,13 +7,13 @@ from app.sql_executor import (
 )
 
 
-def run_data_question(question):
+def run_data_question(question, dataset=None):
 
     print("\n" + "=" * 70)
     print("AI DATA ANALYST")
     print("=" * 70)
 
-    selection = select_tables_with_ambiguity_check(question)
+    selection = select_tables_with_ambiguity_check(question, dataset=dataset)
     if selection.get("ambiguous"):
         return {
             "clarification_needed": True,
@@ -24,7 +24,7 @@ def run_data_question(question):
     # 1. Generate SQL
     print("\n[1] Generating SQL...")
 
-    sql = generate_sql(question)
+    sql = generate_sql(question, dataset=dataset)
 
     if not sql:
         return {
@@ -78,7 +78,8 @@ def run_data_question(question):
         corrected_sql = correct_sql(
             question,
             sql,
-            error_message
+            error_message,
+            dataset=dataset,
         )
 
         if not corrected_sql:

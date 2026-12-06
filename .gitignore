@@ -1,0 +1,30 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+app/.env
+
+# Python virtual environments
+venv/
+.venv/
+.venv312/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Generated vector database
+vector_db/
+
+# Generated charts
+test_chart.html
+
+# Uploaded business data
+uploads/
+
+# Next.js generated files
+frontend/.next/
+frontend/node_modules/
+
+# macOS files
+.DS_Store

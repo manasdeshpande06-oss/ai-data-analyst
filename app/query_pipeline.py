@@ -18,8 +18,8 @@ def convert_value(value):
     return value
 
 
-def run_query_pipeline(question):
-    result = run_data_question(question)
+def run_query_pipeline(question, dataset=None):
+    result = run_data_question(question, dataset=dataset)
 
     if result.get("clarification_needed"):
         return result

@@ -1,8 +1,13 @@
+
 fastapi
 pydantic
 uvicorn
+python-multipart
+python-dotenv
 plotly
 faiss-cpu
 numpy
 ollama
 psycopg2-binary
+sentence-transformers
+pglast

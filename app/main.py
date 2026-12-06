@@ -36,6 +36,10 @@ class QueryRequest(BaseModel):
         min_length=1,
         max_length=2000
     )
+    dataset: Optional[str] = Field(
+        default=None,
+        max_length=100
+    )
 
 
 @app.get("/")
@@ -61,14 +65,14 @@ def query_data(request: QueryRequest):
 
         # STEP 1: Classify intent
 
-        intent_result = classify_intent_detailed(question)
+        intent_result = classify_intent_detailed(question, dataset=request.dataset)
         intent = intent_result["intent"]
 
         # STEP 2: DATA
 
         if intent == "DATA":
 
-            result = run_query_pipeline(question)
+            result = run_query_pipeline(question, dataset=request.dataset)
 
             if result.get("clarification_needed"):
                 return {

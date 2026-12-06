@@ -37,7 +37,12 @@ import {
   API_URL,
   askAnalyst,
   checkHealth,
+  DashboardDataset,
+  DatasetOverviewResponse,
+  getDashboardDatasets,
   getDashboardSummary,
+  getDatasetInsights,
+  getDatasetOverview,
   getOrderAnalytics,
   getRefundAnalytics,
   getRevenueTrend,
@@ -334,9 +339,13 @@ function AnswerView({ data }: { data: QueryResponse }) {
     <div className="assistant-content">
       <span className="intent-tag">DATA ANALYSIS</span>
 
-      <p className="chat-content">
-        {result.answer || "Your query was executed successfully."}
-      </p>
+      {result.error ? (
+        <div className="error-state">{result.error}</div>
+      ) : (
+        <p className="chat-content">
+          {result.answer || "Your query was executed successfully."}
+        </p>
+      )}
 
       {table && (
         <div className="page-section">
@@ -385,6 +394,13 @@ export default function Home() {
   const [refunds, setRefunds] = useState<any>(null);
   const [systemInfo, setSystemInfo] = useState<any>(null);
 
+  const [datasets, setDatasets] = useState<DashboardDataset[]>([]);
+  const [activeDataset, setActiveDataset] = useState<string>("ecommerce");
+  const [datasetOverview, setDatasetOverview] =
+    useState<DatasetOverviewResponse | null>(null);
+  const [datasetInsights, setDatasetInsights] = useState<string>("");
+  const [insightsLoading, setInsightsLoading] = useState<boolean>(false);
+
   const [dashboardError, setDashboardError] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
@@ -411,86 +427,143 @@ export default function Home() {
     day: "numeric",
   }).format(new Date());
 
-  const loadDashboard = useCallback(async () => {
-    setRefreshing(true);
-    setDashboardError("");
-
-    const health = await checkHealth();
-    setOnline(health);
-
-    if (!health) {
-      setDashboardError(
-        "Connect your FastAPI service at " +
-          API_URL +
-          " to load dashboard metrics."
-      );
-      setRefreshing(false);
-      return;
+  const loadInsights = useCallback(async (datasetId: string) => {
+    setInsightsLoading(true);
+    setDatasetInsights("");
+    try {
+      const res = await getDatasetInsights(datasetId);
+      setDatasetInsights(res.insights || "");
+    } catch {
+      setDatasetInsights("");
+    } finally {
+      setInsightsLoading(false);
     }
-
-    const results = await Promise.allSettled([
-      getDashboardSummary(),
-      getRevenueTrend(),
-      getTopProducts(),
-      getOrderAnalytics(),
-      getRefundAnalytics(),
-    ]);
-
-    const [
-      summaryResult,
-      revenueResult,
-      productsResult,
-      ordersResult,
-      refundsResult,
-    ] = results;
-
-    setSummary(
-      summaryResult.status === "fulfilled"
-        ? summaryResult.value
-        : null
-    );
-
-    setRevenue(
-      revenueResult.status === "fulfilled"
-        ? revenueResult.value
-        : null
-    );
-
-    setProducts(
-      productsResult.status === "fulfilled"
-        ? productsResult.value
-        : null
-    );
-
-    setOrders(
-      ordersResult.status === "fulfilled"
-        ? ordersResult.value
-        : null
-    );
-
-    setRefunds(
-      refundsResult.status === "fulfilled"
-        ? refundsResult.value
-        : null
-    );
-
-    const anyEndpointFailed = results.some(
-      (item) => item.status === "rejected"
-    );
-
-    if (anyEndpointFailed) {
-      setDashboardError(
-        "Some dashboard endpoints are unavailable. The AI Analyst can still use the existing /query endpoint."
-      );
-    }
-
-    setLastUpdated(new Date().toLocaleTimeString());
-    setRefreshing(false);
   }, []);
 
+  const loadDashboard = useCallback(
+    async (datasetOverride?: string) => {
+      const targetDataset = datasetOverride ?? activeDataset;
+      setRefreshing(true);
+      setDashboardError("");
+
+      const health = await checkHealth();
+      setOnline(health);
+
+      if (!health) {
+        setDashboardError(
+          "Connect your FastAPI service at " +
+            API_URL +
+            " to load dashboard metrics."
+        );
+        setRefreshing(false);
+        return;
+      }
+
+      const datasetsResult = await getDashboardDatasets().catch(() => null);
+      if (datasetsResult?.datasets) {
+        setDatasets(datasetsResult.datasets);
+      }
+
+      if (targetDataset !== "ecommerce") {
+        try {
+          const [overviewRes, summaryRes, trendRes, topRes, orderRes, refundRes] =
+            await Promise.allSettled([
+              getDatasetOverview(targetDataset),
+              getDashboardSummary(targetDataset),
+              getRevenueTrend(targetDataset),
+              getTopProducts(targetDataset),
+              getOrderAnalytics(targetDataset),
+              getRefundAnalytics(targetDataset),
+            ]);
+
+          if (overviewRes.status === "fulfilled") {
+            setDatasetOverview(overviewRes.value);
+          } else {
+            setDatasetOverview(null);
+            setDashboardError(
+              "Unable to load overview for dataset '" + targetDataset + "'."
+            );
+          }
+
+          setSummary(
+            summaryRes.status === "fulfilled" ? summaryRes.value : null
+          );
+          setRevenue(trendRes.status === "fulfilled" ? trendRes.value : null);
+          setProducts(topRes.status === "fulfilled" ? topRes.value : null);
+          setOrders(orderRes.status === "fulfilled" ? orderRes.value : null);
+          setRefunds(refundRes.status === "fulfilled" ? refundRes.value : null);
+        } finally {
+          setLastUpdated(new Date().toLocaleTimeString());
+          setRefreshing(false);
+        }
+        loadInsights(targetDataset);
+        return;
+      }
+
+      const results = await Promise.allSettled([
+        getDashboardSummary("ecommerce"),
+        getRevenueTrend("ecommerce"),
+        getTopProducts("ecommerce"),
+        getOrderAnalytics("ecommerce"),
+        getRefundAnalytics("ecommerce"),
+        getDatasetOverview("ecommerce"),
+      ]);
+
+      const [
+        summaryResult,
+        revenueResult,
+        productsResult,
+        ordersResult,
+        refundsResult,
+        overviewResult,
+      ] = results;
+
+      setSummary(
+        summaryResult.status === "fulfilled" ? summaryResult.value : null
+      );
+      setRevenue(
+        revenueResult.status === "fulfilled" ? revenueResult.value : null
+      );
+      setProducts(
+        productsResult.status === "fulfilled" ? productsResult.value : null
+      );
+      setOrders(
+        ordersResult.status === "fulfilled" ? ordersResult.value : null
+      );
+      setRefunds(
+        refundsResult.status === "fulfilled" ? refundsResult.value : null
+      );
+      setDatasetOverview(
+        overviewResult.status === "fulfilled" ? overviewResult.value : null
+      );
+
+      const anyEndpointFailed = results
+        .slice(0, 5)
+        .some((item) => item.status === "rejected");
+
+      if (anyEndpointFailed) {
+        setDashboardError(
+          "Some dashboard endpoints are unavailable. The AI Analyst can still use the existing /query endpoint."
+        );
+      }
+
+      setLastUpdated(new Date().toLocaleTimeString());
+      setRefreshing(false);
+      loadInsights("ecommerce");
+    },
+    [activeDataset, loadInsights]
+  );
+
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    loadDashboard(activeDataset);
+  }, [activeDataset, loadDashboard]);
+
+  function handleSelectDataset(nextDataset: string) {
+    if (nextDataset === activeDataset) return;
+    setActiveDataset(nextDataset);
+    setExplorerResult(null);
+    setChatError("");
+  }
 
   useEffect(() => {
     if (page === "System Information" && online) {
@@ -530,6 +603,11 @@ export default function Home() {
       if (updated?.datasets) {
         setUploadedDatasets(updated.datasets);
       }
+      const dsList = await getDashboardDatasets().catch(() => null);
+      if (dsList?.datasets) {
+        setDatasets(dsList.datasets);
+      }
+      setActiveDataset(result.table_name);
     } catch (error) {
       setUploadError(
         error instanceof Error ? error.message : "Failed to upload CSV file."
@@ -559,7 +637,7 @@ export default function Home() {
     }
 
     try {
-      const response = await askAnalyst(clean);
+      const response = await askAnalyst(clean, activeDataset);
 
       if (mode === "chat") {
         setMessages((current) => [
@@ -675,6 +753,18 @@ export default function Home() {
     },
   ];
 
+  const activeDatasetInfo = datasets.find((d) => d.id === activeDataset);
+  const activeDatasetLabel =
+    activeDataset === "ecommerce"
+      ? "Original E-Commerce Database"
+      : activeDatasetInfo?.name || datasetOverview?.display_name || activeDataset;
+  const activeSuggestedQuestions =
+    datasetOverview?.suggested_questions &&
+    datasetOverview.suggested_questions.length > 0
+      ? datasetOverview.suggested_questions
+      : questions;
+  const isUploadedActive = activeDataset !== "ecommerce";
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -688,17 +778,48 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="workspace-card">
-          <div className="workspace-icon">
-            <Workflow size={21} />
-          </div>
-          <div style={{ flex: 1 }}>
-            <div className="workspace-title">Your workspace</div>
-            <div className="workspace-subtitle">
-              Business intelligence
+        <div className="workspace-card" style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="workspace-icon">
+              <Workflow size={21} />
+            </div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="workspace-title">Active dataset</div>
+              <div className="workspace-subtitle">
+                {isUploadedActive
+                  ? `Uploaded · ${activeDatasetInfo?.row_count ?? datasetOverview?.row_count ?? 0} rows`
+                  : `${activeDatasetInfo?.table_count ?? 11} tables · public`}
+              </div>
             </div>
           </div>
-          <ChevronDown size={17} color="#858179" />
+
+          <select
+            aria-label="Active dataset"
+            className="select-control"
+            value={activeDataset}
+            onChange={(event) => handleSelectDataset(event.target.value)}
+            style={{
+              width: "100%",
+              border: "1px solid var(--border)",
+              borderRadius: 6,
+              padding: "7px 8px",
+              fontSize: 12,
+              fontWeight: 600,
+              background: "white",
+            }}
+          >
+            {datasets.length === 0 ? (
+              <option value="ecommerce">Original E-Commerce Database</option>
+            ) : (
+              datasets.map((ds) => (
+                <option key={ds.id} value={ds.id}>
+                  {ds.type === "ecommerce"
+                    ? ds.name
+                    : `${ds.name} (${ds.row_count} rows)`}
+                </option>
+              ))
+            )}
+          </select>
         </div>
 
         <div className="nav-heading">WORKSPACE</div>
@@ -747,13 +868,17 @@ export default function Home() {
           </div>
 
           <div className="topbar-actions">
+            <span className="intent-tag" style={{ marginBottom: 0 }}>
+              {activeDatasetLabel}
+            </span>
+
             <span className="last-updated">
               Updated {lastUpdated || "Not updated"}
             </span>
 
             <button
               className="icon-button"
-              onClick={loadDashboard}
+              onClick={() => loadDashboard(activeDataset)}
               title="Refresh dashboard"
               disabled={refreshing}
             >
@@ -784,11 +909,17 @@ export default function Home() {
               <div className="page-heading-row">
                 <div>
                   <h1 className="page-title">
-                    Your business at a glance
+                    {isUploadedActive
+                      ? activeDatasetLabel
+                      : "Your business at a glance"}
                     <span className="title-mark">↗</span>
                   </h1>
                   <p className="page-subtitle">
-                    A clear view of how your business is performing.
+                    {isUploadedActive
+                      ? `Uploaded dataset (${activeDataset}) · ${
+                          datasetOverview?.row_count ?? 0
+                        } rows · ${datasetOverview?.column_count ?? 0} columns`
+                      : "A clear view of how your business is performing."}
                   </p>
                 </div>
 
@@ -825,11 +956,11 @@ export default function Home() {
 
                 <div className="performance-actions">
                   <span className="muted" style={{ fontSize: 12 }}>
-                    All recorded data
+                    {isUploadedActive ? activeDataset : "All recorded data"}
                   </span>
                   <button
                     className="text-action"
-                    onClick={loadDashboard}
+                    onClick={() => loadDashboard(activeDataset)}
                   >
                     <RefreshCw size={15} />
                     Refresh
@@ -844,11 +975,279 @@ export default function Home() {
                     <strong>Dashboard data is unavailable</strong>
                     <p>{dashboardError}</p>
                   </div>
-                  <button onClick={loadDashboard}>
+                  <button onClick={() => loadDashboard(activeDataset)}>
                     Try again
                   </button>
                 </div>
               )}
+
+              {isUploadedActive ? (
+                datasetOverview?.is_empty ? (
+                  <div className="page-section">
+                    <Panel
+                      title="Empty dataset"
+                      subtitle={`Table ${activeDataset} has 0 rows.`}
+                    >
+                      <p className="muted">
+                        Upload a CSV with data rows or switch to another dataset in the sidebar.
+                      </p>
+                    </Panel>
+                  </div>
+                ) : (
+                  <>
+                    <div className="kpi-grid">
+                      {(datasetOverview?.kpis || []).map((metric) => (
+                        <div className="kpi-card" key={metric.label}>
+                          <div className="kpi-top">
+                            <span className="kpi-label">
+                              {metric.label}
+                            </span>
+                            <span
+                              className={`kpi-icon ${
+                                metric.highlight ? "green" : ""
+                              }`}
+                            >
+                              <BarChart3 size={19} />
+                            </span>
+                          </div>
+
+                          <div className="kpi-value">
+                            {formatValue(metric.value)}
+                          </div>
+
+                          <div className="kpi-foot">
+                            <span>{metric.footnote || activeDataset}</span>
+                            <span>—</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="analytics-grid">
+                      <Panel
+                        title={
+                          datasetOverview?.trend?.title || "Trend overview"
+                        }
+                        subtitle={datasetOverview?.trend?.subtitle}
+                      >
+                        {datasetOverview?.trend?.rows?.length ? (
+                          <div className="chart-wrap">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <AreaChart data={datasetOverview.trend.rows}>
+                                <defs>
+                                  <linearGradient
+                                    id="uploadedTrendFill"
+                                    x1="0"
+                                    y1="0"
+                                    x2="0"
+                                    y2="1"
+                                  >
+                                    <stop
+                                      offset="0%"
+                                      stopColor="#166534"
+                                      stopOpacity={0.16}
+                                    />
+                                    <stop
+                                      offset="95%"
+                                      stopColor="#166534"
+                                      stopOpacity={0}
+                                    />
+                                  </linearGradient>
+                                </defs>
+                                <CartesianGrid
+                                  stroke="#eeece6"
+                                  vertical={false}
+                                />
+                                <XAxis
+                                  dataKey="label"
+                                  tick={{ fill: "#89867e", fontSize: 11 }}
+                                  axisLine={false}
+                                  tickLine={false}
+                                />
+                                <YAxis
+                                  tick={{ fill: "#89867e", fontSize: 11 }}
+                                  axisLine={false}
+                                  tickLine={false}
+                                  tickFormatter={(v) => formatValue(v)}
+                                />
+                                <Tooltip
+                                  formatter={(v) => formatValue(v)}
+                                  contentStyle={{
+                                    border: "1px solid #e5e3dc",
+                                    borderRadius: 7,
+                                    fontSize: 12,
+                                  }}
+                                />
+                                <Area
+                                  type="monotone"
+                                  dataKey="value"
+                                  stroke="#166534"
+                                  strokeWidth={2.2}
+                                  fill="url(#uploadedTrendFill)"
+                                />
+                              </AreaChart>
+                            </ResponsiveContainer>
+                          </div>
+                        ) : (
+                          <EmptyChart
+                            title="No time-series or secondary chart"
+                            description="This dataset has no date or secondary grouping column."
+                          />
+                        )}
+                      </Panel>
+
+                      <Panel
+                        title={
+                          datasetOverview?.primary_chart?.title ||
+                          "Category breakdown"
+                        }
+                        subtitle={datasetOverview?.primary_chart?.subtitle}
+                      >
+                        {datasetOverview?.primary_chart?.rows?.length ? (
+                          <div className="chart-wrap">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <BarChart
+                                data={datasetOverview.primary_chart.rows}
+                                layout="vertical"
+                                margin={{
+                                  left: 5,
+                                  right: 12,
+                                  top: 5,
+                                  bottom: 5,
+                                }}
+                              >
+                                <CartesianGrid
+                                  stroke="#eeece6"
+                                  horizontal={false}
+                                />
+                                <XAxis
+                                  type="number"
+                                  tick={{ fill: "#89867e", fontSize: 10 }}
+                                  axisLine={false}
+                                  tickLine={false}
+                                  tickFormatter={(v) => formatValue(v)}
+                                />
+                                <YAxis
+                                  type="category"
+                                  dataKey="label"
+                                  width={115}
+                                  tick={{ fill: "#68655e", fontSize: 10 }}
+                                  axisLine={false}
+                                  tickLine={false}
+                                />
+                                <Tooltip
+                                  formatter={(v) => formatValue(v)}
+                                  contentStyle={{
+                                    border: "1px solid #e5e3dc",
+                                    borderRadius: 7,
+                                    fontSize: 12,
+                                  }}
+                                />
+                                <Bar
+                                  dataKey="value"
+                                  fill="#166534"
+                                  radius={[0, 3, 3, 0]}
+                                  barSize={19}
+                                />
+                              </BarChart>
+                            </ResponsiveContainer>
+                          </div>
+                        ) : (
+                          <EmptyChart
+                            title="No chartable breakdown"
+                            description="Upload a dataset with numeric or categorical columns to chart."
+                          />
+                        )}
+                      </Panel>
+                    </div>
+
+                    <div className="page-section">
+                      <Panel
+                        title="AI-generated dataset insights"
+                        subtitle={`Automated insights for ${activeDatasetLabel}`}
+                      >
+                        {insightsLoading ? (
+                          <p className="loading">Generating insights...</p>
+                        ) : datasetInsights ? (
+                          <p className="chat-content" style={{ marginTop: 12 }}>
+                            {datasetInsights}
+                          </p>
+                        ) : (
+                          <p className="muted" style={{ marginTop: 12 }}>
+                            No automated insights available for this dataset.
+                          </p>
+                        )}
+                      </Panel>
+                    </div>
+
+                    <div className="lower-grid">
+                      <Panel
+                        title={
+                          datasetOverview?.primary_breakdown?.title ||
+                          "Primary breakdown"
+                        }
+                        subtitle={datasetOverview?.primary_breakdown?.subtitle}
+                      >
+                        {datasetOverview?.primary_breakdown?.rows?.length ? (
+                          <ResultTable
+                            columns={datasetOverview.primary_breakdown.columns}
+                            rows={datasetOverview.primary_breakdown.rows}
+                          />
+                        ) : (
+                          <EmptyChart
+                            title="No category breakdown"
+                            description="No low-cardinality grouping column found."
+                          />
+                        )}
+                      </Panel>
+
+                      <Panel
+                        title={
+                          datasetOverview?.secondary_breakdown?.title ||
+                          "Secondary breakdown"
+                        }
+                        subtitle={
+                          datasetOverview?.secondary_breakdown?.subtitle
+                        }
+                      >
+                        {datasetOverview?.secondary_breakdown?.rows?.length ? (
+                          <ResultTable
+                            columns={
+                              datasetOverview.secondary_breakdown.columns
+                            }
+                            rows={datasetOverview.secondary_breakdown.rows}
+                          />
+                        ) : (
+                          <EmptyChart
+                            title="No secondary breakdown"
+                            description="No second categorical column found."
+                          />
+                        )}
+                      </Panel>
+                    </div>
+
+                    <div className="page-section">
+                      <Panel
+                        title={
+                          datasetOverview?.sample_records?.title ||
+                          "Dataset records"
+                        }
+                        subtitle={`Showing up to 10 rows from ${activeDataset}`}
+                      >
+                        {datasetOverview?.sample_records?.rows?.length ? (
+                          <ResultTable
+                            columns={datasetOverview.sample_records.columns}
+                            rows={datasetOverview.sample_records.rows}
+                          />
+                        ) : (
+                          <p className="muted">No records available.</p>
+                        )}
+                      </Panel>
+                    </div>
+                  </>
+                )
+              ) : (
+                <>
 
               <div className="kpi-grid">
                 {kpiMetrics.map((metric) => {
@@ -1084,6 +1483,27 @@ export default function Home() {
                 </Panel>
               </div>
 
+              <div className="page-section">
+                <Panel
+                  title="AI-generated business insights"
+                  subtitle="Automated insights for the original e-commerce database"
+                >
+                  {insightsLoading ? (
+                    <p className="loading">Generating insights...</p>
+                  ) : datasetInsights ? (
+                    <p className="chat-content" style={{ marginTop: 12 }}>
+                      {datasetInsights}
+                    </p>
+                  ) : (
+                    <p className="muted" style={{ marginTop: 12 }}>
+                      Connect the backend to view AI insights.
+                    </p>
+                  )}
+                </Panel>
+              </div>
+              </>
+              )}
+
               <p className="footer-note">
                 Analyst · Business Intelligence Platform
               </p>
@@ -1100,7 +1520,9 @@ export default function Home() {
                 <div>
                   <h1 className="page-title">AI Analyst</h1>
                   <p className="page-subtitle">
-                    Ask questions about business data and company documents.
+                    {isUploadedActive
+                      ? `Querying uploaded dataset: ${activeDatasetLabel} (${activeDataset}) · Policy documents also available`
+                      : "Ask questions about business data and company documents."}
                   </p>
                 </div>
 
@@ -1115,10 +1537,12 @@ export default function Home() {
               <div className="page-section">
                 <div className="panel">
                   <div className="panel-title">
-                    Suggested questions
+                    Suggested questions ({activeDatasetLabel})
                   </div>
                   <div className="panel-description">
-                    Start with a business question or ask about a policy.
+                    {isUploadedActive
+                      ? "Generated dynamically from the active dataset schema."
+                      : "Start with a business question or ask about a policy."}
                   </div>
 
                   <div
@@ -1129,7 +1553,7 @@ export default function Home() {
                       marginTop: 15,
                     }}
                   >
-                    {questions.map((item) => (
+                    {activeSuggestedQuestions.map((item) => (
                       <button
                         key={item}
                         className="button"
@@ -1368,23 +1792,33 @@ export default function Home() {
                   {uploadedDatasets.length > 0 && (
                     <div style={{ marginTop: 18 }}>
                       <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                        Uploaded datasets available for natural-language queries:
+                        Available datasets (click to switch active dashboard &amp; query context):
                       </div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                        <button
+                          type="button"
+                          className={`button ${
+                            activeDataset === "ecommerce" ? "button-primary" : ""
+                          }`}
+                          style={{ minHeight: 34, fontSize: 12 }}
+                          onClick={() => handleSelectDataset("ecommerce")}
+                        >
+                          Original E-Commerce Database
+                        </button>
                         {uploadedDatasets.map((ds) => (
-                          <span
+                          <button
                             key={ds.table_name}
-                            style={{
-                              fontSize: 12,
-                              padding: "6px 10px",
-                              borderRadius: 6,
-                              border: "1px solid var(--border)",
-                              background: "var(--paper)",
-                            }}
+                            type="button"
+                            className={`button ${
+                              activeDataset === ds.table_name
+                                ? "button-primary"
+                                : ""
+                            }`}
+                            style={{ minHeight: 34, fontSize: 12 }}
+                            onClick={() => handleSelectDataset(ds.table_name)}
                           >
-                            <strong>{ds.table_name}</strong> ({ds.row_count} rows ·{" "}
-                            {ds.columns.map((c) => c.name).join(", ")})
-                          </span>
+                            {ds.table_name} ({ds.row_count} rows)
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -1394,8 +1828,8 @@ export default function Home() {
 
               <div className="page-section">
                 <Panel
-                  title="New data query"
-                  subtitle="Describe the information you want to retrieve."
+                  title={`New data query · ${activeDatasetLabel}`}
+                  subtitle="Describe the information you want to retrieve from the active dataset."
                 >
                   <form
                     onSubmit={(event) => {
@@ -1413,7 +1847,11 @@ export default function Home() {
                       onChange={(event) =>
                         setExplorerQuestion(event.target.value)
                       }
-                      placeholder="Example: What are the top 10 products by revenue?"
+                      placeholder={
+                        activeSuggestedQuestions[0]
+                          ? `Example: ${activeSuggestedQuestions[0]}`
+                          : "Example: What are the top 10 products by revenue?"
+                      }
                     />
 
                     <button
@@ -1470,8 +1908,203 @@ export default function Home() {
               </h1>
 
               <p className="page-subtitle">
-                Explore revenue, product performance, order activity and customer refunds.
+                {isUploadedActive
+                  ? `Statistical profile, charts, and AI insights for ${activeDatasetLabel} (${activeDataset}).`
+                  : "Explore revenue, product performance, order activity and customer refunds."}
               </p>
+
+              {isUploadedActive ? (
+                <>
+                  <div className="kpi-grid">
+                    {(datasetOverview?.kpis || []).slice(0, 4).map((metric) => (
+                      <div className="kpi-card" key={metric.label}>
+                        <div className="kpi-top">
+                          <span className="kpi-label">{metric.label}</span>
+                        </div>
+                        <div className="kpi-value">
+                          {formatValue(metric.value)}
+                        </div>
+                        <div className="kpi-foot">
+                          <span>{metric.footnote || activeDataset}</span>
+                          <span>—</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="page-section">
+                    <Panel
+                      title="AI-generated dataset insights"
+                      subtitle={`Insights derived from ${activeDatasetLabel}`}
+                    >
+                      {insightsLoading ? (
+                        <p className="loading">Generating insights...</p>
+                      ) : datasetInsights ? (
+                        <p className="chat-content" style={{ marginTop: 12 }}>
+                          {datasetInsights}
+                        </p>
+                      ) : (
+                        <p className="muted" style={{ marginTop: 12 }}>
+                          No automated insights available for this dataset.
+                        </p>
+                      )}
+                    </Panel>
+                  </div>
+
+                  <div className="analytics-grid">
+                    <Panel
+                      title={datasetOverview?.trend?.title || "Trend overview"}
+                      subtitle={datasetOverview?.trend?.subtitle}
+                    >
+                      {datasetOverview?.trend?.rows?.length ? (
+                        <div className="chart-wrap">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <AreaChart data={datasetOverview.trend.rows}>
+                              <CartesianGrid stroke="#eeece6" vertical={false} />
+                              <XAxis
+                                dataKey="label"
+                                tick={{ fontSize: 11 }}
+                                axisLine={false}
+                                tickLine={false}
+                              />
+                              <YAxis
+                                tick={{ fontSize: 11 }}
+                                axisLine={false}
+                                tickLine={false}
+                                tickFormatter={(v) => formatValue(v)}
+                              />
+                              <Tooltip formatter={(v) => formatValue(v)} />
+                              <Area
+                                type="monotone"
+                                dataKey="value"
+                                stroke="#166534"
+                                strokeWidth={2}
+                                fill="#eaf2ec"
+                              />
+                            </AreaChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <EmptyChart
+                          title="No trend data available"
+                          description="No date or secondary breakdown column found."
+                        />
+                      )}
+                    </Panel>
+
+                    <Panel
+                      title={
+                        datasetOverview?.primary_chart?.title ||
+                        "Category breakdown"
+                      }
+                      subtitle={datasetOverview?.primary_chart?.subtitle}
+                    >
+                      {datasetOverview?.primary_chart?.rows?.length ? (
+                        <div className="chart-wrap">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <BarChart
+                              data={datasetOverview.primary_chart.rows}
+                              layout="vertical"
+                              margin={{ left: 5, right: 12, top: 5, bottom: 5 }}
+                            >
+                              <CartesianGrid
+                                stroke="#eeece6"
+                                horizontal={false}
+                              />
+                              <XAxis
+                                type="number"
+                                tick={{ fontSize: 10 }}
+                                axisLine={false}
+                                tickLine={false}
+                                tickFormatter={(v) => formatValue(v)}
+                              />
+                              <YAxis
+                                type="category"
+                                dataKey="label"
+                                width={115}
+                                tick={{ fontSize: 10 }}
+                                axisLine={false}
+                                tickLine={false}
+                              />
+                              <Tooltip formatter={(v) => formatValue(v)} />
+                              <Bar
+                                dataKey="value"
+                                fill="#166534"
+                                radius={[0, 3, 3, 0]}
+                                barSize={19}
+                              />
+                            </BarChart>
+                          </ResponsiveContainer>
+                        </div>
+                      ) : (
+                        <EmptyChart
+                          title="No category chart available"
+                          description="No chartable columns found."
+                        />
+                      )}
+                    </Panel>
+                  </div>
+
+                  <div className="page-section">
+                    <Panel
+                      title="Column summary statistics"
+                      subtitle={`Dynamic schema & statistics for ${activeDataset}`}
+                    >
+                      {datasetOverview?.column_stats?.length ? (
+                        <ResultTable
+                          columns={[
+                            "column",
+                            "type",
+                            "non_null_count",
+                            "distinct_count",
+                            "min",
+                            "avg",
+                            "max",
+                          ]}
+                          rows={datasetOverview.column_stats.map((st) => [
+                            st.column,
+                            st.type,
+                            st.non_null_count,
+                            st.distinct_count,
+                            st.min,
+                            st.avg,
+                            st.max,
+                          ])}
+                        />
+                      ) : (
+                        <p className="muted">No column statistics available.</p>
+                      )}
+                    </Panel>
+                  </div>
+
+                  <div className="page-section">
+                    <Panel
+                      title="Investigate this dataset"
+                      subtitle="Open AI Analyst with a dataset-specific question."
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 10,
+                          marginTop: 17,
+                        }}
+                      >
+                        {activeSuggestedQuestions.map((item) => (
+                          <button
+                            key={item}
+                            className="button"
+                            onClick={() => goToAnalyst(item)}
+                          >
+                            {item}
+                          </button>
+                        ))}
+                      </div>
+                    </Panel>
+                  </div>
+                </>
+              ) : (
+                <>
 
               <div className="kpi-grid">
                 {[
@@ -1697,6 +2330,8 @@ export default function Home() {
                   </div>
                 </Panel>
               </div>
+              </>
+              )}
             </>
           )}
 
@@ -1735,6 +2370,16 @@ export default function Home() {
                   >
                     {API_URL}
                   </div>
+                </div>
+
+                <div className="system-item">
+                  <div className="system-label">Active dataset</div>
+                  <div className="system-value">{activeDatasetLabel}</div>
+                </div>
+
+                <div className="system-item">
+                  <div className="system-label">Available datasets</div>
+                  <div className="system-value">{datasets.length || 1}</div>
                 </div>
               </div>
 

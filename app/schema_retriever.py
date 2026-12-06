@@ -289,13 +289,34 @@ def get_related_tables(table_name, schema):
     return related
 
 
-def select_tables_with_ambiguity_check(question, top_k=3):
+def select_tables_with_ambiguity_check(question, top_k=3, dataset=None):
     """
     Dynamically select the most relevant tables for a question across both
-    `uploaded` and `public` schemas, and flag ambiguity when multiple
-    uploaded datasets tie equally without a clear table/column distinction.
+    `uploaded` and `public` schemas, or scope explicitly to `dataset` when
+    provided ("ecommerce" or a specific uploaded table name).
     """
     schema = inspect_database()
+
+    if dataset == "ecommerce":
+        schema = {
+            name: info for name, info in schema.items()
+            if not is_uploaded_table(name, info)
+        }
+    elif dataset:
+        if dataset in schema and is_uploaded_table(dataset, schema[dataset]):
+            return {
+                "tables": {dataset: schema[dataset]},
+                "ambiguous": False,
+                "candidate_tables": [],
+                "message": None,
+            }
+        return {
+            "tables": {},
+            "ambiguous": False,
+            "candidate_tables": [],
+            "message": f"Dataset '{dataset}' was not found.",
+        }
+
     question_lower = question.lower()
     freq_cache = _compute_uploaded_token_frequencies(schema)
 
@@ -449,8 +470,12 @@ def select_tables_with_ambiguity_check(question, top_k=3):
     }
 
 
-def retrieve_relevant_tables(question, top_k=3):
-    return select_tables_with_ambiguity_check(question, top_k=top_k)["tables"]
+def retrieve_relevant_tables(question, top_k=3, dataset=None):
+    return select_tables_with_ambiguity_check(
+        question,
+        top_k=top_k,
+        dataset=dataset,
+    )["tables"]
 
 
 def format_schema_for_llm(schema):

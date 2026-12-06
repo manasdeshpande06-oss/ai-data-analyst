@@ -246,7 +246,7 @@ def is_general_conversation(question):
 # UPLOADED DATASET SCHEMA MATCHING
 # =========================================================
 
-def _matches_uploaded_dataset(question):
+def _matches_uploaded_dataset(question, dataset=None):
     """
     Check if a question references an uploaded table or its columns
     when rule-based business keywords did not match.
@@ -262,6 +262,8 @@ def _matches_uploaded_dataset(question):
 
     for table_name, info in schema.items():
         if not (table_name.startswith("uploaded_") or info.get("schema") == "uploaded"):
+            continue
+        if dataset and dataset != "ecommerce" and table_name != dataset:
             continue
 
         display_name = (
@@ -287,6 +289,10 @@ def _matches_uploaded_dataset(question):
                     or re.search(r"\b" + re.escape(readable_col) + r"\b", q_lower)
                 ):
                     return True
+                for part in readable_col.split():
+                    if len(part) >= 4 and part not in doc_word_set:
+                        if re.search(r"\b" + re.escape(part) + r"\b", q_lower):
+                            return True
 
     return False
 
@@ -295,7 +301,7 @@ def _matches_uploaded_dataset(question):
 # PUBLIC CLASSIFICATION FUNCTION
 # =========================================================
 
-def classify_intent_detailed(question):
+def classify_intent_detailed(question, dataset=None):
 
     if not question or not question.strip():
 
@@ -327,7 +333,7 @@ def classify_intent_detailed(question):
             "reason": "Recognized business data or document keywords."
         }
 
-    if _matches_uploaded_dataset(question):
+    if dataset != "ecommerce" and _matches_uploaded_dataset(question, dataset=dataset):
 
         return {
             "intent": "DATA",

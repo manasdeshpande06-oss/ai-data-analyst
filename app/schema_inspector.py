@@ -1,35 +1,106 @@
-
 import os
+import threading
+import time
+from collections import defaultdict
+
 import psycopg2
-from psycopg2 import sql
 from dotenv import load_dotenv
+from psycopg2 import pool as pg_pool
+from psycopg2 import sql
 
 load_dotenv()
 
 SUPPORTED_SCHEMAS = ("public", "uploaded")
+SCHEMA_CACHE_TTL_SECONDS = 60.0
 
 DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
     "database": "ai_analyst",
     "user": "ai_analyst_readonly",
-    "password": os.getenv("DB_PASSWORD")
+    "password": os.getenv("DB_PASSWORD"),
 }
+
+_POOL_LOCK = threading.Lock()
+_READONLY_POOL = None
+
+_SCHEMA_CACHE_LOCK = threading.Lock()
+_SCHEMA_CACHE_DATA = None
+_SCHEMA_CACHE_TS = 0.0
+
+
+class _PooledConnectionWrapper:
+    """Wrap a pooled psycopg2 connection so .close() returns it cleanly."""
+
+    def __init__(self, conn_pool, conn):
+        self._pool = conn_pool
+        self._conn = conn
+        self._closed = False
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def close(self):
+        if self._closed or self._conn is None:
+            return
+        self._closed = True
+        try:
+            if not self._conn.closed:
+                self._conn.rollback()
+        except Exception:
+            pass
+        try:
+            self._pool.putconn(self._conn, close=bool(self._conn.closed))
+        except Exception:
+            pass
+        self._conn = None
+
+    def __del__(self):
+        self.close()
+
+
+def _get_pool():
+    global _READONLY_POOL
+    if _READONLY_POOL is not None:
+        return _READONLY_POOL
+
+    with _POOL_LOCK:
+        if _READONLY_POOL is None:
+            if not DB_CONFIG["password"]:
+                raise RuntimeError(
+                    "DB_PASSWORD is not set. Check your .env file."
+                )
+            _READONLY_POOL = pg_pool.ThreadedConnectionPool(
+                minconn=1,
+                maxconn=8,
+                **DB_CONFIG,
+            )
+    return _READONLY_POOL
 
 
 def get_connection():
+    """Obtain a strictly read-only PostgreSQL connection from the pool."""
+    conn_pool = _get_pool()
+    conn = conn_pool.getconn()
+    try:
+        if conn.closed:
+            conn_pool.putconn(conn, close=True)
+            conn = conn_pool.getconn()
+        # Reset any prior aborted state and enforce read-only session
+        conn.rollback()
+        conn.set_session(readonly=True)
+    except Exception:
+        conn_pool.putconn(conn, close=True)
+        raise
+    return _PooledConnectionWrapper(conn_pool, conn)
 
-    if not DB_CONFIG["password"]:
-        raise RuntimeError(
-            "DB_PASSWORD is not set. Check your .env file."
-        )
 
-    connection = psycopg2.connect(**DB_CONFIG)
-
-    # Enforce read-only database access
-    connection.set_session(readonly=True)
-
-    return connection
+def invalidate_schema_cache():
+    """Clear cached database schema metadata after table creation or changes."""
+    global _SCHEMA_CACHE_DATA, _SCHEMA_CACHE_TS
+    with _SCHEMA_CACHE_LOCK:
+        _SCHEMA_CACHE_DATA = None
+        _SCHEMA_CACHE_TS = 0.0
 
 
 def get_tables_with_schemas(cursor):
@@ -91,38 +162,28 @@ def get_foreign_keys(cursor, table_name, table_schema="public"):
             child_column.attname AS column_name,
             parent_table.relname AS foreign_table,
             parent_column.attname AS foreign_column
-
         FROM pg_constraint constraint_info
-
         JOIN pg_class child_table
             ON child_table.oid = constraint_info.conrelid
-
         JOIN pg_namespace child_ns
             ON child_ns.oid = child_table.relnamespace
-
         JOIN pg_class parent_table
             ON parent_table.oid = constraint_info.confrelid
-
         JOIN LATERAL unnest(constraint_info.conkey)
             WITH ORDINALITY AS child_key(attnum, position)
             ON TRUE
-
         JOIN LATERAL unnest(constraint_info.confkey)
             WITH ORDINALITY AS parent_key(attnum, position)
             ON parent_key.position = child_key.position
-
         JOIN pg_attribute child_column
             ON child_column.attrelid = child_table.oid
             AND child_column.attnum = child_key.attnum
-
         JOIN pg_attribute parent_column
             ON parent_column.attrelid = parent_table.oid
             AND parent_column.attnum = parent_key.attnum
-
         WHERE constraint_info.contype = 'f'
         AND child_ns.nspname = %s
         AND child_table.relname = %s
-
         ORDER BY constraint_info.conname;
     """, (table_schema, table_name))
 
@@ -139,49 +200,130 @@ def get_row_count(cursor, table_name, table_schema="public"):
     return cursor.fetchone()[0]
 
 
-def inspect_database():
-
+def _inspect_database_uncached():
+    """Fetch schema metadata for public and uploaded tables in bulk queries."""
     connection = get_connection()
     cursor = connection.cursor()
 
-    schema = {}
+    try:
+        tables = get_tables_with_schemas(cursor)
+        if not tables:
+            return {}
 
-    tables = get_tables_with_schemas(cursor)
+        # Bulk query 1: all columns for accessible tables
+        cursor.execute("""
+            SELECT table_schema, table_name, column_name, data_type, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema IN ('public', 'uploaded')
+            ORDER BY table_schema, table_name, ordinal_position;
+        """)
+        cols_by_table = defaultdict(list)
+        for t_schema, t_name, col_name, data_type, is_nullable in cursor.fetchall():
+            cols_by_table[(t_schema, t_name)].append({
+                "name": col_name,
+                "type": data_type,
+                "nullable": is_nullable == "YES",
+            })
 
-    for table_schema, table in tables:
+        # Bulk query 2: all primary keys
+        cursor.execute("""
+            SELECT n.nspname, c.relname, a.attname
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+            WHERE n.nspname IN ('public', 'uploaded')
+            AND i.indisprimary
+            ORDER BY n.nspname, c.relname, array_position(i.indkey, a.attnum);
+        """)
+        pks_by_table = defaultdict(list)
+        for t_schema, t_name, col_name in cursor.fetchall():
+            pks_by_table[(t_schema, t_name)].append(col_name)
 
-        columns = get_columns(cursor, table, table_schema=table_schema)
-        primary_keys = get_primary_keys(cursor, table, table_schema=table_schema)
-        foreign_keys = get_foreign_keys(cursor, table, table_schema=table_schema)
-        row_count = get_row_count(cursor, table, table_schema=table_schema)
+        # Bulk query 3: all foreign keys
+        cursor.execute("""
+            SELECT
+                child_ns.nspname,
+                child_table.relname,
+                child_column.attname AS column_name,
+                parent_table.relname AS foreign_table,
+                parent_column.attname AS foreign_column
+            FROM pg_constraint constraint_info
+            JOIN pg_class child_table ON child_table.oid = constraint_info.conrelid
+            JOIN pg_namespace child_ns ON child_ns.oid = child_table.relnamespace
+            JOIN pg_class parent_table ON parent_table.oid = constraint_info.confrelid
+            JOIN LATERAL unnest(constraint_info.conkey) WITH ORDINALITY AS child_key(attnum, position) ON TRUE
+            JOIN LATERAL unnest(constraint_info.confkey) WITH ORDINALITY AS parent_key(attnum, position)
+                ON parent_key.position = child_key.position
+            JOIN pg_attribute child_column
+                ON child_column.attrelid = child_table.oid
+                AND child_column.attnum = child_key.attnum
+            JOIN pg_attribute parent_column
+                ON parent_column.attrelid = parent_table.oid
+                AND parent_column.attnum = parent_key.attnum
+            WHERE constraint_info.contype = 'f'
+            AND child_ns.nspname IN ('public', 'uploaded')
+            ORDER BY child_ns.nspname, child_table.relname, constraint_info.conname;
+        """)
+        fks_by_table = defaultdict(list)
+        for t_schema, t_name, col, f_table, f_col in cursor.fetchall():
+            fks_by_table[(t_schema, t_name)].append({
+                "column": col,
+                "references_table": f_table,
+                "references_column": f_col,
+            })
 
-        schema[table] = {
-            "schema": table_schema,
-            "columns": [
-                {
-                    "name": column_name,
-                    "type": data_type,
-                    "nullable": nullable == "YES"
-                }
-                for column_name, data_type, nullable in columns
-            ],
+        # Bulk query 4: exact row counts via UNION ALL for public tables (uploaded tables are RLS-protected)
+        count_parts = [
+            sql.SQL("SELECT {} AS t_schema, {} AS t_name, COUNT(*) AS cnt FROM {}").format(
+                sql.Literal(t_schema),
+                sql.Literal(t_name),
+                sql.Identifier(t_schema, t_name),
+            )
+            for t_schema, t_name in tables
+            if t_schema == "public"
+        ]
+        counts_by_table = {}
+        if count_parts:
+            cursor.execute(sql.SQL(" UNION ALL ").join(count_parts))
+            for t_schema, t_name, cnt in cursor.fetchall():
+                counts_by_table[(t_schema, t_name)] = int(cnt)
 
-            "primary_keys": primary_keys,
+        schema = {}
+        for t_schema, t_name in tables:
+            key = (t_schema, t_name)
+            schema[t_name] = {
+                "schema": t_schema,
+                "columns": cols_by_table.get(key, []),
+                "primary_keys": pks_by_table.get(key, []),
+                "foreign_keys": fks_by_table.get(key, []),
+                "row_count": counts_by_table.get(key, 0),
+            }
 
-            "foreign_keys": [
-                {
-                    "column": column,
-                    "references_table": foreign_table,
-                    "references_column": foreign_column
-                }
-                for column, foreign_table, foreign_column in foreign_keys
-            ],
+        return schema
+    finally:
+        cursor.close()
+        connection.close()
 
-            "row_count": row_count
-        }
 
-    cursor.close()
-    connection.close()
+def inspect_database(use_cache=True):
+    """Return structured database schema, reusing cached metadata when fresh."""
+    global _SCHEMA_CACHE_DATA, _SCHEMA_CACHE_TS
+
+    if use_cache:
+        now = time.monotonic()
+        with _SCHEMA_CACHE_LOCK:
+            if (
+                _SCHEMA_CACHE_DATA is not None
+                and (now - _SCHEMA_CACHE_TS) < SCHEMA_CACHE_TTL_SECONDS
+            ):
+                return _SCHEMA_CACHE_DATA
+
+    schema = _inspect_database_uncached()
+
+    with _SCHEMA_CACHE_LOCK:
+        _SCHEMA_CACHE_DATA = schema
+        _SCHEMA_CACHE_TS = time.monotonic()
 
     return schema
 

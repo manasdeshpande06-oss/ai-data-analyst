@@ -1,16 +1,35 @@
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime
 from decimal import Decimal
+import re
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from psycopg2 import sql as pg_sql
 
+from app.auth import get_current_user
+from app.datasets_store import (
+    list_user_datasets,
+    resolve_authorized_dataset,
+    user_context_from_user,
+)
 from app.insight_generator import generate_insights
 from app.result_analyzer import calculate_result_facts
 from app.schema_inspector import get_connection, inspect_database
-from app.sql_executor import execute_sql
+from app.sql_executor import _apply_rls_context, execute_sql
 
 router = APIRouter()
+_rls_user_ctx: ContextVar[Optional[dict]] = ContextVar("dashboard_rls_user_ctx", default=None)
+
+
+@contextmanager
+def _rls_context_scope(user_context):
+    token = _rls_user_ctx.set(user_context)
+    try:
+        yield
+    finally:
+        _rls_user_ctx.reset(token)
 
 NUMERIC_PG_TYPES = {
     "smallint",
@@ -37,8 +56,9 @@ def _to_json_value(value):
     return value
 
 
-def run_dashboard_query(sql):
-    result = execute_sql(sql)
+def run_dashboard_query(sql, user_context=None):
+    ctx = user_context if user_context is not None else _rls_user_ctx.get()
+    result = execute_sql(sql, user_context=ctx)
 
     if "error" in result:
         raise HTTPException(status_code=500, detail=result["error"])
@@ -57,14 +77,16 @@ def run_dashboard_query(sql):
     return data
 
 
-def _run_readonly_sql(query_composable):
-    """Execute a psycopg2 sql.Composable query using the read-only role."""
+def _run_readonly_sql(query_composable, user_context=None):
+    """Execute a psycopg2 sql.Composable query using the read-only role with RLS context."""
+    ctx = user_context if user_context is not None else _rls_user_ctx.get()
     connection = None
     try:
         connection = get_connection()
         with connection.cursor() as cursor:
             cursor.execute("SET LOCAL search_path TO public, uploaded")
             cursor.execute("SET LOCAL statement_timeout = '10s'")
+            _apply_rls_context(cursor, ctx)
             cursor.execute(query_composable)
             columns = [desc[0] for desc in cursor.description] if cursor.description else []
             rows = cursor.fetchmany(1000)
@@ -88,6 +110,9 @@ def _humanize(name):
 
 
 def _strip_upload_prefix(table_name):
+    stripped = re.sub(r"^uploaded_u_[0-9a-f]{8}_", "", table_name)
+    if stripped != table_name:
+        return stripped
     if table_name.startswith("uploaded_"):
         return table_name[len("uploaded_"):]
     return table_name
@@ -103,26 +128,29 @@ def _is_id_column(col_name):
     )
 
 
-def _validate_dataset_selection(dataset: Optional[str]):
-    """Validate and resolve the requested dataset against live PostgreSQL metadata."""
+def _validate_dataset_selection(current_user: dict, dataset: Optional[str]):
+    """Validate and resolve the requested dataset strictly for current_user."""
+    record = resolve_authorized_dataset(current_user, dataset, allow_none=False)
     schema = inspect_database()
-    if not dataset or dataset == "ecommerce":
-        return "ecommerce", None, schema
+    if record["dataset_type"] == "demo":
+        return "ecommerce", None, schema, record
 
-    if dataset not in schema or not _is_uploaded(dataset, schema[dataset]):
+    phys = record["physical_table_name"]
+    if phys not in schema or not _is_uploaded(phys, schema[phys]):
         raise HTTPException(
             status_code=404,
-            detail=f"Uploaded dataset '{dataset}' was not found.",
+            detail="Uploaded dataset table was not found.",
         )
 
-    return dataset, schema[dataset], schema
+    return phys, schema[phys], schema, record
 
 
 def _analyze_uploaded_columns(table_name, info):
-    """Classify numeric, measure, date, and categorical columns dynamically."""
+    """Classify numeric, measure, date, and categorical columns dynamically with RLS row count."""
     columns = info.get("columns", [])
-    row_count = info.get("row_count", 0)
     table_ident = pg_sql.Identifier("uploaded", table_name)
+    _, count_rows = _run_readonly_sql(pg_sql.SQL("SELECT COUNT(*) FROM {}").format(table_ident))
+    row_count = int(count_rows[0][0] or 0) if count_rows else int(info.get("row_count", 0) or 0)
 
     numeric_cols = [c["name"] for c in columns if c["type"] in NUMERIC_PG_TYPES]
     measure_cols = [c for c in numeric_cols if not _is_id_column(c)] or numeric_cols
@@ -177,7 +205,7 @@ def _analyze_uploaded_columns(table_name, info):
     }
 
 
-def _build_uploaded_overview(table_name, info):
+def _build_uploaded_overview(table_name, info, dataset_record=None):
     """Build dynamic KPIs, charts, statistics, and records for an uploaded CSV."""
     meta = _analyze_uploaded_columns(table_name, info)
     table_ident = pg_sql.Identifier("uploaded", table_name)
@@ -189,11 +217,20 @@ def _build_uploaded_overview(table_name, info):
     group_cols = meta["group_cols"]
     entity_cols = meta["entity_cols"]
 
-    display_name = _humanize(_strip_upload_prefix(table_name))
+    dataset_public_id = (
+        str(dataset_record["dataset_id"])
+        if dataset_record and dataset_record.get("dataset_id")
+        else table_name
+    )
+    display_name = (
+        dataset_record["display_name"]
+        if dataset_record and dataset_record.get("display_name")
+        else _humanize(_strip_upload_prefix(table_name))
+    )
 
     if row_count == 0:
         return {
-            "dataset": table_name,
+            "dataset": dataset_public_id,
             "display_name": display_name,
             "type": "uploaded",
             "is_empty": True,
@@ -236,7 +273,7 @@ def _build_uploaded_overview(table_name, info):
             "label": "Total records",
             "value": row_count,
             "format": "number",
-            "footnote": f"Rows in {table_name}",
+            "footnote": f"Rows in {display_name}",
             "highlight": True,
         },
         {
@@ -552,7 +589,7 @@ def _build_uploaded_overview(table_name, info):
         suggested.append(f"Show the top 5 records by {_humanize(primary_measure).lower()}.")
 
     return {
-        "dataset": table_name,
+        "dataset": dataset_public_id,
         "display_name": display_name,
         "type": "uploaded",
         "is_empty": False,
@@ -575,276 +612,267 @@ def _build_uploaded_overview(table_name, info):
 
 
 @router.get("/dashboard/datasets")
-def list_dashboard_datasets():
-    """Return the original e-commerce dataset plus all discovered uploaded CSV tables."""
-    schema = inspect_database()
-    ecom_tables = [
-        (name, info) for name, info in schema.items()
-        if not _is_uploaded(name, info)
-    ]
-    ecom_total_rows = sum(info.get("row_count", 0) for _, info in ecom_tables)
-
-    datasets = [
-        {
-            "id": "ecommerce",
-            "name": "Original E-Commerce Database",
-            "table_name": None,
-            "schema": "public",
-            "type": "ecommerce",
-            "row_count": ecom_total_rows,
-            "table_count": len(ecom_tables),
-            "columns": [],
-        }
-    ]
-
-    for name, info in schema.items():
-        if _is_uploaded(name, info):
-            datasets.append({
-                "id": name,
-                "name": _humanize(_strip_upload_prefix(name)),
-                "table_name": name,
-                "schema": info.get("schema", "uploaded"),
-                "type": "uploaded",
-                "row_count": info.get("row_count", 0),
-                "table_count": 1,
-                "columns": [
-                    {"name": col["name"], "type": col["type"]}
-                    for col in info.get("columns", [])
-                ],
-            })
-
-    return {"datasets": datasets}
+def list_dashboard_datasets(current_user: dict = Depends(get_current_user)):
+    """Return only datasets authorized for the authenticated user."""
+    return {"datasets": list_user_datasets(current_user)}
 
 
 @router.get("/dashboard/dataset-overview")
-def dataset_overview(dataset: Optional[str] = Query(default=None)):
+def dataset_overview(
+    dataset: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+):
     """Return dynamic overview metrics, charts, statistics, and sample rows for a dataset."""
-    resolved_id, table_info, _ = _validate_dataset_selection(dataset)
+    resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
 
-    if resolved_id == "ecommerce":
-        summary = dashboard_summary(dataset=None)
-        trend = revenue_trend(dataset=None)
-        top = top_products(limit=5, dataset=None)
-        orders = order_analytics(dataset=None)
-        refunds = refund_analytics(dataset=None)
-        return {
-            "dataset": "ecommerce",
-            "display_name": "Original E-Commerce Database",
-            "type": "ecommerce",
-            "is_empty": False,
-            "summary": summary,
-            "revenue_trend": trend,
-            "top_products": top,
-            "order_analytics": orders,
-            "refund_analytics": refunds,
-            "suggested_questions": [
-                "What are the top 5 products by revenue?",
-                "How many refunds were issued?",
-                "Explain the return policy.",
-                "How many refunds were issued, and how are refunds processed?",
-            ],
-        }
+    with _rls_context_scope(user_context_from_user(current_user)):
+        if resolved_id == "ecommerce":
+            summary = dashboard_summary(dataset="ecommerce", current_user=current_user)
+            trend = revenue_trend(dataset="ecommerce", current_user=current_user)
+            top = top_products(limit=5, dataset="ecommerce", current_user=current_user)
+            orders = order_analytics(dataset="ecommerce", current_user=current_user)
+            refunds = refund_analytics(dataset="ecommerce", current_user=current_user)
+            return {
+                "dataset": "ecommerce",
+                "display_name": "Original E-Commerce Database",
+                "type": "ecommerce",
+                "is_empty": False,
+                "summary": summary,
+                "revenue_trend": trend,
+                "top_products": top,
+                "order_analytics": orders,
+                "refund_analytics": refunds,
+                "suggested_questions": [
+                    "What are the top 5 products by revenue?",
+                    "How many refunds were issued?",
+                    "Explain the return policy.",
+                    "How many refunds were issued, and how are refunds processed?",
+                ],
+            }
 
-    return _build_uploaded_overview(resolved_id, table_info)
+        return _build_uploaded_overview(resolved_id, table_info, dataset_record=record)
 
 
 @router.get("/dashboard/dataset-insights")
-def dataset_insights(dataset: Optional[str] = Query(default=None)):
+def dataset_insights(
+    dataset: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+):
     """Generate AI business insights for the currently selected dataset."""
-    resolved_id, table_info, _ = _validate_dataset_selection(dataset)
+    resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
 
-    if resolved_id == "ecommerce":
-        top = top_products(limit=5, dataset=None)
-        columns = ["product_name", "revenue"]
-        rows = [(item["product_name"], item["revenue"]) for item in top]
-        facts = calculate_result_facts(columns, rows)
-        insights = generate_insights("What are the top 5 products by revenue?", facts)
+    with _rls_context_scope(user_context_from_user(current_user)):
+        if resolved_id == "ecommerce":
+            top = top_products(limit=5, dataset="ecommerce", current_user=current_user)
+            columns = ["product_name", "revenue"]
+            rows = [(item["product_name"], item["revenue"]) for item in top]
+            facts = calculate_result_facts(columns, rows)
+            insights = generate_insights("What are the top 5 products by revenue?", facts)
+            return {
+                "dataset": "ecommerce",
+                "insights": insights,
+                "facts": facts,
+            }
+
+        overview = _build_uploaded_overview(resolved_id, table_info, dataset_record=record)
+        public_id = str(record["dataset_id"])
+        if overview["is_empty"]:
+            return {
+                "dataset": public_id,
+                "insights": "The selected dataset has no rows yet.",
+                "facts": {},
+            }
+
+        pb = overview.get("primary_breakdown", {})
+        cols = pb.get("columns", [])
+        rows = pb.get("rows", [])
+
+        if not cols or not rows:
+            sample = overview.get("sample_records", {})
+            cols = sample.get("columns", [])
+            rows = sample.get("rows", [])
+
+        facts = calculate_result_facts(cols, rows)
+        if "message" in facts:
+            return {
+                "dataset": public_id,
+                "insights": f"{overview['display_name']} contains {overview['row_count']} rows across {overview['column_count']} columns.",
+                "facts": facts,
+            }
+
+        question = (
+            overview["suggested_questions"][0]
+            if overview.get("suggested_questions")
+            else f"Summarize key patterns in {overview['display_name']}."
+        )
+        insights = generate_insights(question, facts)
         return {
-            "dataset": "ecommerce",
+            "dataset": public_id,
             "insights": insights,
             "facts": facts,
         }
 
-    overview = _build_uploaded_overview(resolved_id, table_info)
-    if overview["is_empty"]:
-        return {
-            "dataset": resolved_id,
-            "insights": "The selected dataset has no rows yet.",
-            "facts": {},
-        }
-
-    pb = overview.get("primary_breakdown", {})
-    cols = pb.get("columns", [])
-    rows = pb.get("rows", [])
-
-    if not cols or not rows:
-        sample = overview.get("sample_records", {})
-        cols = sample.get("columns", [])
-        rows = sample.get("rows", [])
-
-    facts = calculate_result_facts(cols, rows)
-    if "message" in facts:
-        return {
-            "dataset": resolved_id,
-            "insights": f"{overview['display_name']} contains {overview['row_count']} rows across {overview['column_count']} columns.",
-            "facts": facts,
-        }
-
-    question = (
-        overview["suggested_questions"][0]
-        if overview.get("suggested_questions")
-        else f"Summarize key patterns in {overview['display_name']}."
-    )
-    insights = generate_insights(question, facts)
-    return {
-        "dataset": resolved_id,
-        "insights": insights,
-        "facts": facts,
-    }
-
 
 @router.get("/dashboard/summary")
-def dashboard_summary(dataset: Optional[str] = Query(default=None)):
-    resolved_id, table_info, _ = _validate_dataset_selection(dataset)
-    if resolved_id != "ecommerce":
-        overview = _build_uploaded_overview(resolved_id, table_info)
-        return {
-            "dataset": resolved_id,
-            "row_count": overview["row_count"],
-            "column_count": overview["column_count"],
-            "kpis": overview["kpis"],
-        }
+def dashboard_summary(
+    dataset: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
+    with _rls_context_scope(user_context_from_user(current_user)):
+        if resolved_id != "ecommerce":
+            overview = _build_uploaded_overview(resolved_id, table_info, dataset_record=record)
+            return {
+                "dataset": str(record["dataset_id"]),
+                "row_count": overview["row_count"],
+                "column_count": overview["column_count"],
+                "kpis": overview["kpis"],
+            }
 
-    sql = """
-        WITH order_totals AS (
+        sql = """
+            WITH order_totals AS (
+                SELECT
+                    order_id,
+                    SUM(
+                        quantity * unit_price
+                        - COALESCE(discount_amount, 0)
+                    ) AS order_revenue
+                FROM order_items
+                GROUP BY order_id
+            )
             SELECT
-                order_id,
-                SUM(
-                    quantity * unit_price
-                    - COALESCE(discount_amount, 0)
-                ) AS order_revenue
-            FROM order_items
-            GROUP BY order_id
-        )
-        SELECT
-            COALESCE(
-                (SELECT SUM(order_revenue) FROM order_totals),
-                0
-            ) AS total_revenue,
+                COALESCE(
+                    (SELECT SUM(order_revenue) FROM order_totals),
+                    0
+                ) AS total_revenue,
 
-            (SELECT COUNT(*) FROM orders) AS total_orders,
+                (SELECT COUNT(*) FROM orders) AS total_orders,
 
-            (SELECT COUNT(*) FROM customers) AS total_customers,
+                (SELECT COUNT(*) FROM customers) AS total_customers,
 
-            (SELECT COUNT(*) FROM returns) AS total_refunds,
+                (SELECT COUNT(*) FROM returns) AS total_refunds,
 
-            (
-                SELECT COALESCE(SUM(refund_amount), 0)
-                FROM returns
-            ) AS total_refund_amount,
+                (
+                    SELECT COALESCE(SUM(refund_amount), 0)
+                    FROM returns
+                ) AS total_refund_amount,
 
-            COALESCE(
-                (SELECT AVG(order_revenue) FROM order_totals),
-                0
-            ) AS average_order_value;
-    """
+                COALESCE(
+                    (SELECT AVG(order_revenue) FROM order_totals),
+                    0
+                ) AS average_order_value;
+        """
 
-    return run_dashboard_query(sql)[0]
+        return run_dashboard_query(sql)[0]
 
 
 @router.get("/dashboard/revenue-trend")
-def revenue_trend(dataset: Optional[str] = Query(default=None)):
-    resolved_id, table_info, _ = _validate_dataset_selection(dataset)
-    if resolved_id != "ecommerce":
-        return _build_uploaded_overview(resolved_id, table_info)["trend"]["rows"]
+def revenue_trend(
+    dataset: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
+    with _rls_context_scope(user_context_from_user(current_user)):
+        if resolved_id != "ecommerce":
+            return _build_uploaded_overview(resolved_id, table_info, dataset_record=record)["trend"]["rows"]
 
-    sql = """
-        SELECT
-            TO_CHAR(DATE_TRUNC('month', o.order_date), 'Mon YYYY') AS month,
-            DATE_TRUNC('month', o.order_date) AS month_sort,
-            SUM(
-                oi.quantity * oi.unit_price
-                - COALESCE(oi.discount_amount, 0)
-            ) AS revenue
-        FROM orders o
-        JOIN order_items oi ON o.order_id = oi.order_id
-        GROUP BY DATE_TRUNC('month', o.order_date)
-        ORDER BY month_sort;
-    """
+        sql = """
+            SELECT
+                TO_CHAR(DATE_TRUNC('month', o.order_date), 'Mon YYYY') AS month,
+                DATE_TRUNC('month', o.order_date) AS month_sort,
+                SUM(
+                    oi.quantity * oi.unit_price
+                    - COALESCE(oi.discount_amount, 0)
+                ) AS revenue
+            FROM orders o
+            JOIN order_items oi ON o.order_id = oi.order_id
+            GROUP BY DATE_TRUNC('month', o.order_date)
+            ORDER BY month_sort;
+        """
 
-    return run_dashboard_query(sql)
+        return run_dashboard_query(sql)
 
 
 @router.get("/dashboard/top-products")
 def top_products(
     limit: int = Query(default=5, ge=1, le=50),
     dataset: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
 ):
-    resolved_id, table_info, _ = _validate_dataset_selection(dataset)
-    if resolved_id != "ecommerce":
-        return _build_uploaded_overview(resolved_id, table_info)["primary_chart"]["rows"][:limit]
+    resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
+    with _rls_context_scope(user_context_from_user(current_user)):
+        if resolved_id != "ecommerce":
+            return _build_uploaded_overview(resolved_id, table_info, dataset_record=record)["primary_chart"]["rows"][:limit]
 
-    sql = f"""
-        SELECT
-            p.product_name,
-            SUM(
-                oi.quantity * oi.unit_price
-                - COALESCE(oi.discount_amount, 0)
-            ) AS revenue
-        FROM order_items oi
-        JOIN products p ON oi.product_id = p.product_id
-        GROUP BY p.product_id, p.product_name
-        ORDER BY revenue DESC
-        LIMIT {limit};
-    """
+        sql = f"""
+            SELECT
+                p.product_name,
+                SUM(
+                    oi.quantity * oi.unit_price
+                    - COALESCE(oi.discount_amount, 0)
+                ) AS revenue
+            FROM order_items oi
+            JOIN products p ON oi.product_id = p.product_id
+            GROUP BY p.product_id, p.product_name
+            ORDER BY revenue DESC
+            LIMIT {limit};
+        """
 
-    return run_dashboard_query(sql)
+        return run_dashboard_query(sql)
 
 
 @router.get("/dashboard/order-analytics")
-def order_analytics(dataset: Optional[str] = Query(default=None)):
-    resolved_id, table_info, _ = _validate_dataset_selection(dataset)
-    if resolved_id != "ecommerce":
-        pb = _build_uploaded_overview(resolved_id, table_info)["primary_breakdown"]
-        cols = pb.get("columns", [])
-        return [dict(zip(cols, r)) for r in pb.get("rows", [])]
+def order_analytics(
+    dataset: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
+    with _rls_context_scope(user_context_from_user(current_user)):
+        if resolved_id != "ecommerce":
+            pb = _build_uploaded_overview(resolved_id, table_info, dataset_record=record)["primary_breakdown"]
+            cols = pb.get("columns", [])
+            return [dict(zip(cols, r)) for r in pb.get("rows", [])]
 
-    sql = """
-        SELECT
-            status,
-            COUNT(*) AS order_count
-        FROM orders
-        GROUP BY status
-        ORDER BY order_count DESC;
-    """
+        sql = """
+            SELECT
+                status,
+                COUNT(*) AS order_count
+            FROM orders
+            GROUP BY status
+            ORDER BY order_count DESC;
+        """
 
-    return run_dashboard_query(sql)
+        return run_dashboard_query(sql)
 
 
 @router.get("/dashboard/refund-analytics")
-def refund_analytics(dataset: Optional[str] = Query(default=None)):
-    resolved_id, table_info, _ = _validate_dataset_selection(dataset)
-    if resolved_id != "ecommerce":
-        sb = _build_uploaded_overview(resolved_id, table_info)["secondary_breakdown"]
-        cols = sb.get("columns", [])
-        return [dict(zip(cols, r)) for r in sb.get("rows", [])]
+def refund_analytics(
+    dataset: Optional[str] = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+):
+    resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
+    with _rls_context_scope(user_context_from_user(current_user)):
+        if resolved_id != "ecommerce":
+            sb = _build_uploaded_overview(resolved_id, table_info, dataset_record=record)["secondary_breakdown"]
+            cols = sb.get("columns", [])
+            return [dict(zip(cols, r)) for r in sb.get("rows", [])]
 
-    sql = """
-        SELECT
-            COALESCE(reason, 'Unknown') AS reason,
-            COUNT(*) AS return_count,
-            COALESCE(SUM(refund_amount), 0) AS refund_amount
-        FROM returns
-        GROUP BY COALESCE(reason, 'Unknown')
-        ORDER BY return_count DESC;
-    """
+        sql = """
+            SELECT
+                COALESCE(reason, 'Unknown') AS reason,
+                COUNT(*) AS return_count,
+                COALESCE(SUM(refund_amount), 0) AS refund_amount
+            FROM returns
+            GROUP BY COALESCE(reason, 'Unknown')
+            ORDER BY return_count DESC;
+        """
 
-    return run_dashboard_query(sql)
+        return run_dashboard_query(sql)
 
 
 @router.get("/system/info")
-def system_info():
-    database = run_dashboard_query("SELECT 1 AS connected;")
+def system_info(current_user: dict = Depends(get_current_user)):
+    database = run_dashboard_query("SELECT 1 AS connected;", user_context=user_context_from_user(current_user))
 
     return {
         "backend": "FastAPI",

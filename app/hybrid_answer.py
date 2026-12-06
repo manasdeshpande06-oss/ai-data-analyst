@@ -1,13 +1,9 @@
 from ollama import chat
 
 
-def generate_hybrid_answer(question, data_result, document_answer):
-
-    # Extract database information
+def _build_hybrid_prompt(question, data_result, document_answer):
     columns = data_result.get("columns", [])
     rows = data_result.get("rows", [])
-
-    data_text = ""
 
     if rows:
         data_text = "\n".join(
@@ -17,47 +13,41 @@ def generate_hybrid_answer(question, data_result, document_answer):
     else:
         data_text = "No database results were found."
 
-    prompt = f"""
-You are an AI Data Analyst assistant.
+    return f"""You are an AI Data Analyst assistant.
 
-Answer the user's HYBRID question by combining:
-1. The database result.
-2. The relevant company-document answer.
-Do not invent information.
+Combine the verified database result and the company policy answer without inventing facts.
+- Describe database results accurately; if payments with payment_status = 'refunded' returns 0, do not claim no refunds were ever processed, and do not confuse returns with payment refunds.
+- Distinguish database findings from policy rules concisely, without mentioning SQL, RAG, LLMs, or databases.
 
-IMPORTANT DATA INTERPRETATION RULES:
-- Describe database results exactly as they are measured.
-- If counting payments with payment_status = 'refunded'
-  returns 0, say that no payment records are currently
-  marked as refunded in the database.
-- Do not claim that no refunds have ever been processed.
-- Do not confuse product returns with payment refunds.
-- Clearly distinguish database findings from company policy.
+QUESTION: {question}
+DATABASE RESULT: {data_text}
+POLICY ANSWER: {document_answer}
+
+ANSWER:"""
 
 
-USER QUESTION:
-{question}
-
-DATABASE RESULT:
-{data_text}
-
-DOCUMENT ANSWER:
-{document_answer}
-
-Give one clear, concise answer that directly connects the database result
-with the document information.
-
-Do not mention internal processing, SQL, RAG, LLMs, or databases.
-"""
-
+def generate_hybrid_answer(question, data_result, document_answer):
+    prompt = _build_hybrid_prompt(question, data_result, document_answer)
     response = chat(
         model="llama3.2:3b",
-        messages=[
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ]
+        messages=[{"role": "user", "content": prompt}],
+        options={"temperature": 0, "num_predict": 180},
+        keep_alive="10m",
     )
+    return response["message"]["content"].strip()
 
-    return response["message"]["content"].strip()   
+
+def generate_hybrid_answer_stream(question, data_result, document_answer):
+    """Stream Ollama hybrid synthesis tokens live."""
+    prompt = _build_hybrid_prompt(question, data_result, document_answer)
+    stream = chat(
+        model="llama3.2:3b",
+        messages=[{"role": "user", "content": prompt}],
+        options={"temperature": 0, "num_predict": 180},
+        keep_alive="10m",
+        stream=True,
+    )
+    for chunk in stream:
+        token = (chunk.get("message") or {}).get("content") or ""
+        if token:
+            yield token

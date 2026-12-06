@@ -5,6 +5,7 @@ from app.schema_retriever import (
     format_schema_for_llm,
     is_uploaded_table
 )
+from app.sql_templates import try_generate_uploaded_sql_fast
 
 
 def _uses_uploaded_dataset(retrieved_schema):
@@ -93,13 +94,14 @@ CORRECTED SQL:
 """
 
 
-def generate_sql(question, dataset=None):
+def generate_sql(question, dataset=None, retrieved_schema=None):
     """
     Generate a safe PostgreSQL SELECT query
     from a natural-language business question.
     """
 
-    retrieved_schema = retrieve_relevant_tables(question, dataset=dataset)
+    if retrieved_schema is None:
+        retrieved_schema = retrieve_relevant_tables(question, dataset=dataset)
 
     if not retrieved_schema:
         return None
@@ -109,11 +111,15 @@ def generate_sql(question, dataset=None):
     )
 
     if _uses_uploaded_dataset(retrieved_schema):
+        fast_sql = try_generate_uploaded_sql_fast(question, retrieved_schema)
+        if fast_sql:
+            return fast_sql
         prompt = _build_uploaded_sql_prompt(question, schema_text)
         response = chat(
             model="llama3.2:3b",
             messages=[{"role": "user", "content": prompt}],
-            options={"temperature": 0},
+            options={"temperature": 0, "num_predict": 200},
+            keep_alive="10m",
         )
         sql = response["message"]["content"].strip()
         if sql.startswith("```"):
@@ -428,7 +434,12 @@ SQL:
                 "role": "user",
                 "content": prompt
             }
-        ]
+        ],
+        options={
+            "temperature": 0,
+            "num_predict": 220,
+        },
+        keep_alive="10m",
     )
 
     sql = response["message"]["content"].strip()
@@ -442,13 +453,14 @@ SQL:
     return sql
 
 
-def correct_sql(question, failed_sql, error_message, dataset=None):
+def correct_sql(question, failed_sql, error_message, dataset=None, retrieved_schema=None):
     """
     Correct SQL using the original question,
     database schema, and PostgreSQL error.
     """
 
-    retrieved_schema = retrieve_relevant_tables(question, dataset=dataset)
+    if retrieved_schema is None:
+        retrieved_schema = retrieve_relevant_tables(question, dataset=dataset)
 
     if not retrieved_schema:
         return None
@@ -550,8 +562,10 @@ CORRECTED SQL:
             }
         ],
         options={
-            "temperature": 0
-        }
+            "temperature": 0,
+            "num_predict": 220,
+        },
+        keep_alive="10m",
     )
 
     sql = response["message"]["content"].strip()

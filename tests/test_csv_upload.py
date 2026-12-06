@@ -19,13 +19,16 @@ from app.csv_importer import (
     normalize_table_name,
     sanitize_column_name,
 )
+from app.insight_generator import generate_insights
 from app.main import app
+from app.schema_inspector import inspect_database, invalidate_schema_cache
 from app.schema_retriever import (
     calculate_relevance,
     retrieve_relevant_tables,
     select_tables_with_ambiguity_check,
 )
 from app.sql_generator import _uses_uploaded_dataset
+from app.vector_store import _get_cached_index_and_chunks
 
 
 class TestCSVImporterValidation(unittest.TestCase):
@@ -105,8 +108,32 @@ class TestCSVImporterValidation(unittest.TestCase):
 
 
 class TestUploadEndpoint(unittest.TestCase):
+    TEST_USER_ID = "11111111-1111-1111-1111-111111111111"
+
     def setUp(self):
+        from app.auth import get_current_user, verify_csrf
+
         self.client = TestClient(app)
+        self._test_user = {
+            "user_id": self.TEST_USER_ID,
+            "name": "Test User",
+            "email": "test@example.com",
+            "role": "user",
+            "csrf_token": "test-csrf",
+        }
+        app.dependency_overrides[get_current_user] = lambda: self._test_user
+        app.dependency_overrides[verify_csrf] = lambda: self._test_user
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+
+    def test_unauthenticated_upload_returns_401(self):
+        app.dependency_overrides.clear()
+        resp = self.client.post(
+            "/upload-csv",
+            files={"file": ("employees.csv", b"a,b\n1,2\n", "text/csv")},
+        )
+        self.assertEqual(resp.status_code, 401)
 
     def test_reject_non_csv_extension(self):
         resp = self.client.post(
@@ -152,13 +179,13 @@ class TestUploadEndpoint(unittest.TestCase):
         mock_conn = MagicMock()
         mock_cursor = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
-        mock_cursor.fetchone.return_value = None  # table does not exist yet
+        mock_cursor.fetchone.side_effect = [None, None]  # display_name and physical table do not exist
 
         with patch("app.csv_importer.get_ingest_connection", return_value=mock_conn), patch(
             "app.csv_importer.execute_values"
         ) as mock_exec_values, patch(
             "app.csv_importer.sql.Composed.as_string",
-            return_value='INSERT INTO "uploaded"."uploaded_employees" VALUES %s',
+            return_value='INSERT INTO "uploaded"."uploaded_u_11111111_employees" VALUES %s',
         ):
             csv_bytes = (
                 b"employee_id,department,salary\n"
@@ -174,7 +201,9 @@ class TestUploadEndpoint(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertEqual(body["status"], "success")
-        self.assertEqual(body["table_name"], "uploaded_employees")
+        self.assertEqual(body["table_name"], "uploaded_u_11111111_employees")
+        self.assertEqual(body["display_name"], "Employees")
+        self.assertIn("dataset_id", body)
         self.assertEqual(body["rows_imported"], 3)
         self.assertEqual(
             body["columns"],
@@ -191,7 +220,7 @@ class TestUploadEndpoint(unittest.TestCase):
         mock_conn = MagicMock()
         mock_cursor = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
-        mock_cursor.fetchone.return_value = (1,)  # table already exists
+        mock_cursor.fetchone.return_value = (1,)  # duplicate display_name for user
 
         with patch("app.csv_importer.get_ingest_connection", return_value=mock_conn):
             resp = self.client.post(
@@ -373,6 +402,40 @@ class TestSchemaRetrievalAndSQLSelection(unittest.TestCase):
                 set(ambig["candidate_tables"]),
                 {"uploaded_indian_employees", "uploaded_indian_customers"},
             )
+
+
+class TestPerformanceOptimizations(unittest.TestCase):
+    def test_single_aggregate_insight_fast_path_skips_llm(self):
+        facts = {
+            "result_type": "single_aggregate",
+            "column": "average_salary",
+            "value": 56125.0,
+            "result_count": 1,
+        }
+        with patch("app.insight_generator.chat") as mock_chat:
+            text = generate_insights("What is the average salary?", facts)
+            mock_chat.assert_not_called()
+            self.assertIn("56,125.00", text)
+
+    def test_schema_cache_and_invalidation(self):
+        invalidate_schema_cache()
+        fake_schema = {"orders": {"schema": "public", "columns": [], "primary_keys": [], "foreign_keys": [], "row_count": 10}}
+        with patch("app.schema_inspector._inspect_database_uncached", return_value=fake_schema) as mock_uncached:
+            s1 = inspect_database(use_cache=True)
+            s2 = inspect_database(use_cache=True)
+            self.assertEqual(s1, s2)
+            self.assertEqual(mock_uncached.call_count, 1)
+
+            invalidate_schema_cache()
+            inspect_database(use_cache=True)
+            self.assertEqual(mock_uncached.call_count, 2)
+        invalidate_schema_cache()
+
+    def test_vector_store_caches_index_and_chunks(self):
+        idx1, chunks1 = _get_cached_index_and_chunks()
+        idx2, chunks2 = _get_cached_index_and_chunks()
+        self.assertIs(idx1, idx2)
+        self.assertIs(chunks1, chunks2)
 
 
 if __name__ == "__main__":

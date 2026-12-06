@@ -1,4 +1,6 @@
 import json
+import logging
+import time
 from app.data_pipeline import run_data_question
 from app.result_analyzer import (
     analyze_result,
@@ -6,6 +8,8 @@ from app.result_analyzer import (
 )
 from app.chart_generator import generate_chart
 from app.insight_generator import generate_insights
+
+perf_logger = logging.getLogger("ai_analyst.perf")
 
 
 def convert_value(value):
@@ -18,41 +22,35 @@ def convert_value(value):
     return value
 
 
-def run_query_pipeline(question, dataset=None):
-    result = run_data_question(question, dataset=dataset)
+def prepare_data_payload(
+    question,
+    dataset=None,
+    user_context=None,
+    allowed_uploaded_tables=None,
+):
+    """Run SQL generation/execution, analysis, facts, and chart generation without insights."""
+    result = run_data_question(
+        question,
+        dataset=dataset,
+        user_context=user_context,
+        allowed_uploaded_tables=allowed_uploaded_tables,
+    )
 
-    if result.get("clarification_needed"):
+    if result.get("clarification_needed") or "error" in result:
         return result
 
-    if "error" in result:
-        return result
-
-    # Analyze SQL results
     analysis = analyze_result(
         result["columns"],
         result["rows"],
-        question
+        question,
     )
-
-    # Calculate numerical facts using Python
     result_facts = calculate_result_facts(
         result["columns"],
-        result["rows"]
+        result["rows"],
     )
-
-    # Generate chart
     chart = generate_chart(analysis)
-    
-    # Convert Plotly chart into JSON-compatible dictionary
     chart_json = json.loads(chart.to_json()) if chart is not None else None
 
-    # Generate natural-language business insights
-    insights = generate_insights(
-        question,
-        result_facts
-    )
-
-    # Convert Decimal values for JSON compatibility
     rows = [
         [convert_value(value) for value in row]
         for row in result["rows"]
@@ -65,10 +63,43 @@ def run_query_pipeline(question, dataset=None):
         "rows": rows,
         "analysis": analysis,
         "result_facts": result_facts,
-        "insights": insights,
         "chart_available": chart is not None,
-        "chart": chart_json
+        "chart": chart_json,
     }
+
+
+def run_query_pipeline(
+    question,
+    dataset=None,
+    user_context=None,
+    allowed_uploaded_tables=None,
+):
+    t0 = time.perf_counter()
+    payload = prepare_data_payload(
+        question,
+        dataset=dataset,
+        user_context=user_context,
+        allowed_uploaded_tables=allowed_uploaded_tables,
+    )
+    if payload.get("clarification_needed") or "error" in payload:
+        return payload
+
+    t_ins0 = time.perf_counter()
+    insights = generate_insights(
+        question,
+        payload["result_facts"],
+    )
+    insights_ms = (time.perf_counter() - t_ins0) * 1000
+    total_ms = (time.perf_counter() - t0) * 1000
+    perf_logger.info(
+        "query_pipeline insights_ms=%.1f total_ms=%.1f rows=%d",
+        insights_ms,
+        total_ms,
+        len(payload.get("rows", [])),
+    )
+
+    payload["insights"] = insights
+    return payload
 
 
 if __name__ == "__main__":

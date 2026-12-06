@@ -1,6 +1,6 @@
-
 from pathlib import Path
 import pickle
+import threading
 
 import faiss
 from sentence_transformers import SentenceTransformer
@@ -21,12 +21,71 @@ METADATA_PATH = VECTOR_DB_DIR / "metadata.pkl"
 
 
 # --------------------------------------------------
-# Embedding Model
+# Embedding Model (cached, local-first)
 # --------------------------------------------------
 
 MODEL_NAME = "all-MiniLM-L6-v2"
 
-model = SentenceTransformer(MODEL_NAME)
+_MODEL_LOCK = threading.Lock()
+_ENCODE_LOCK = threading.Lock()
+_EMBEDDING_MODEL = None
+
+_INDEX_LOCK = threading.Lock()
+_CACHED_INDEX = None
+_CACHED_CHUNKS = None
+_CACHED_MTIMES = None
+
+
+def _load_embedding_model():
+    global _EMBEDDING_MODEL
+    if _EMBEDDING_MODEL is not None:
+        return _EMBEDDING_MODEL
+
+    with _MODEL_LOCK:
+        if _EMBEDDING_MODEL is None:
+            try:
+                _EMBEDDING_MODEL = SentenceTransformer(
+                    MODEL_NAME,
+                    local_files_only=True,
+                )
+            except Exception:
+                _EMBEDDING_MODEL = SentenceTransformer(MODEL_NAME)
+    return _EMBEDDING_MODEL
+
+
+# Preserve module-level `model` attribute for backward compatibility
+model = _load_embedding_model()
+
+
+def _get_cached_index_and_chunks():
+    global _CACHED_INDEX, _CACHED_CHUNKS, _CACHED_MTIMES
+
+    if not INDEX_PATH.exists():
+        raise FileNotFoundError(
+            "Vector index not found. "
+            "Run create_vector_store() first."
+        )
+
+    if not METADATA_PATH.exists():
+        raise FileNotFoundError(
+            "Vector metadata not found. "
+            "Run create_vector_store() first."
+        )
+
+    mtimes = (INDEX_PATH.stat().st_mtime_ns, METADATA_PATH.stat().st_mtime_ns)
+
+    with _INDEX_LOCK:
+        if _CACHED_INDEX is not None and _CACHED_CHUNKS is not None and _CACHED_MTIMES == mtimes:
+            return _CACHED_INDEX, _CACHED_CHUNKS
+
+        index = faiss.read_index(str(INDEX_PATH))
+        with open(METADATA_PATH, "rb") as file:
+            chunks = pickle.load(file)
+
+        _CACHED_INDEX = index
+        _CACHED_CHUNKS = chunks
+        _CACHED_MTIMES = mtimes
+        return _CACHED_INDEX, _CACHED_CHUNKS
 
 
 def get_embeddings(
@@ -40,12 +99,13 @@ def get_embeddings(
     No random fallback is used. If the model fails to load,
     the actual error is raised instead of generating invalid vectors.
     """
-
-    return model.encode(
-        texts,
-        convert_to_numpy=convert_to_numpy,
-        normalize_embeddings=normalize_embeddings
-    )
+    active_model = _load_embedding_model()
+    with _ENCODE_LOCK:
+        return active_model.encode(
+            texts,
+            convert_to_numpy=convert_to_numpy,
+            normalize_embeddings=normalize_embeddings
+        )
 
 
 # --------------------------------------------------
@@ -53,6 +113,7 @@ def get_embeddings(
 # --------------------------------------------------
 
 def create_vector_store():
+    global _CACHED_INDEX, _CACHED_CHUNKS, _CACHED_MTIMES
 
     print("\nLoading documents...")
 
@@ -112,6 +173,11 @@ def create_vector_store():
             file
         )
 
+    with _INDEX_LOCK:
+        _CACHED_INDEX = None
+        _CACHED_CHUNKS = None
+        _CACHED_MTIMES = None
+
     print("\n" + "=" * 70)
     print("VECTOR STORE CREATED")
     print("=" * 70)
@@ -131,36 +197,13 @@ def search_documents(
     top_k=3
 ):
 
-    if not INDEX_PATH.exists():
-        raise FileNotFoundError(
-            "Vector index not found. "
-            "Run create_vector_store() first."
-        )
-
-    if not METADATA_PATH.exists():
-        raise FileNotFoundError(
-            "Vector metadata not found. "
-            "Run create_vector_store() first."
-        )
-
-    # Load FAISS index
-    index = faiss.read_index(
-        str(INDEX_PATH)
-    )
-
-    # Load document metadata
-    with open(
-        METADATA_PATH,
-        "rb"
-    ) as file:
-
-        chunks = pickle.load(file)
-
     if not query.strip():
         return []
 
     if top_k <= 0:
         return []
+
+    index, chunks = _get_cached_index_and_chunks()
 
     # Convert question into embedding
     query_embedding = get_embeddings(

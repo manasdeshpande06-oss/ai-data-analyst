@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Activity,
   ArrowDownRight,
@@ -10,6 +11,7 @@ import {
   Database,
   LayoutDashboard,
   Loader2,
+  LogOut,
   RefreshCw,
   Search,
   Settings2,
@@ -36,9 +38,13 @@ import {
 import {
   API_URL,
   askAnalyst,
+  askAnalystStream,
+  AuthRequiredError,
+  type AuthUser,
   checkHealth,
-  DashboardDataset,
-  DatasetOverviewResponse,
+  type DashboardDataset,
+  type DatasetOverviewResponse,
+  getCurrentUser,
   getDashboardDatasets,
   getDashboardSummary,
   getDatasetInsights,
@@ -49,10 +55,11 @@ import {
   getSystemInfo,
   getTopProducts,
   getUploadedTables,
-  QueryResponse,
+  logoutUser,
+  type QueryResponse,
   uploadCsvFile,
-  UploadCsvResponse,
-  UploadedDataset,
+  type UploadCsvResponse,
+  type UploadedDataset,
 } from "@/lib/api";
 
 type Page =
@@ -64,9 +71,10 @@ type Page =
 
 type Message = {
   role: "user" | "assistant";
-  content?: string;
-  data?: QueryResponse;
-  error?: string;
+  content?: string | undefined;
+  data?: QueryResponse | undefined;
+  error?: string | undefined;
+  streamingPhase?: string | undefined;
 };
 
 const navigation: {
@@ -182,7 +190,7 @@ function Panel({
   children,
 }: {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   children: React.ReactNode;
 }) {
   return (
@@ -381,6 +389,11 @@ function AnswerView({ data }: { data: QueryResponse }) {
 }
 
 export default function Home() {
+  const router = useRouter();
+  const [authChecking, setAuthChecking] = useState(true);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
+
   const [page, setPage] = useState<Page>("Overview");
   const [online, setOnline] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -395,7 +408,7 @@ export default function Home() {
   const [systemInfo, setSystemInfo] = useState<any>(null);
 
   const [datasets, setDatasets] = useState<DashboardDataset[]>([]);
-  const [activeDataset, setActiveDataset] = useState<string>("ecommerce");
+  const [activeDataset, setActiveDataset] = useState<string | null>(null);
   const [datasetOverview, setDatasetOverview] =
     useState<DatasetOverviewResponse | null>(null);
   const [datasetInsights, setDatasetInsights] = useState<string>("");
@@ -412,6 +425,8 @@ export default function Home() {
   const [selectedCsvFile, setSelectedCsvFile] = useState<File | null>(null);
   const [customTableName, setCustomTableName] = useState("");
   const [uploadingCsv, setUploadingCsv] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState("");
+  const [dragActive, setDragActive] = useState(false);
   const [uploadResult, setUploadResult] = useState<UploadCsvResponse | null>(
     null
   );
@@ -420,6 +435,7 @@ export default function Home() {
     []
   );
   const csvInputRef = useRef<HTMLInputElement | null>(null);
+  const dashboardReqRef = useRef(0);
 
   const today = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
@@ -427,26 +443,62 @@ export default function Home() {
     day: "numeric",
   }).format(new Date());
 
-  const loadInsights = useCallback(async (datasetId: string) => {
+  const MAX_CSV_BYTES = 10 * 1024 * 1024;
+
+  function selectCsvFile(file: File | null) {
+    setUploadError("");
+    if (!file) {
+      setSelectedCsvFile(null);
+      return;
+    }
+    if (!file.name.toLowerCase().endsWith(".csv")) {
+      setSelectedCsvFile(null);
+      setUploadError("Only .csv files are supported.");
+      return;
+    }
+    if (file.size === 0) {
+      setSelectedCsvFile(null);
+      setUploadError("Selected CSV file is empty.");
+      return;
+    }
+    if (file.size > MAX_CSV_BYTES) {
+      setSelectedCsvFile(null);
+      setUploadError("CSV file exceeds maximum allowed size of 10 MB.");
+      return;
+    }
+    setSelectedCsvFile(file);
+  }
+
+  const loadInsights = useCallback(async (datasetId: string, reqId: number) => {
     setInsightsLoading(true);
     setDatasetInsights("");
     try {
       const res = await getDatasetInsights(datasetId);
-      setDatasetInsights(res.insights || "");
+      if (dashboardReqRef.current === reqId) {
+        setDatasetInsights(res.insights || "");
+      }
     } catch {
-      setDatasetInsights("");
+      if (dashboardReqRef.current === reqId) {
+        setDatasetInsights("");
+      }
     } finally {
-      setInsightsLoading(false);
+      if (dashboardReqRef.current === reqId) {
+        setInsightsLoading(false);
+      }
     }
   }, []);
 
   const loadDashboard = useCallback(
-    async (datasetOverride?: string) => {
-      const targetDataset = datasetOverride ?? activeDataset;
+    async (datasetOverride?: string | null) => {
+      const targetDataset =
+        datasetOverride === undefined ? activeDataset : datasetOverride;
+      const reqId = ++dashboardReqRef.current;
+
       setRefreshing(true);
       setDashboardError("");
 
       const health = await checkHealth();
+      if (dashboardReqRef.current !== reqId) return;
       setOnline(health);
 
       if (!health) {
@@ -460,8 +512,32 @@ export default function Home() {
       }
 
       const datasetsResult = await getDashboardDatasets().catch(() => null);
+      if (dashboardReqRef.current !== reqId) return;
       if (datasetsResult?.datasets) {
         setDatasets(datasetsResult.datasets);
+        setUploadedDatasets(
+          datasetsResult.datasets
+            .filter((d) => d.type === "uploaded" && d.table_name)
+            .map((d) => ({
+              table_name: d.table_name as string,
+              schema: d.schema,
+              row_count: d.row_count,
+              columns: d.columns,
+            }))
+        );
+      }
+
+      if (!targetDataset) {
+        setSummary(null);
+        setRevenue(null);
+        setProducts(null);
+        setOrders(null);
+        setRefunds(null);
+        setDatasetOverview(null);
+        setDatasetInsights("");
+        setLastUpdated(new Date().toLocaleTimeString());
+        setRefreshing(false);
+        return;
       }
 
       if (targetDataset !== "ecommerce") {
@@ -475,6 +551,8 @@ export default function Home() {
               getOrderAnalytics(targetDataset),
               getRefundAnalytics(targetDataset),
             ]);
+
+          if (dashboardReqRef.current !== reqId) return;
 
           if (overviewRes.status === "fulfilled") {
             setDatasetOverview(overviewRes.value);
@@ -493,10 +571,12 @@ export default function Home() {
           setOrders(orderRes.status === "fulfilled" ? orderRes.value : null);
           setRefunds(refundRes.status === "fulfilled" ? refundRes.value : null);
         } finally {
-          setLastUpdated(new Date().toLocaleTimeString());
-          setRefreshing(false);
+          if (dashboardReqRef.current === reqId) {
+            setLastUpdated(new Date().toLocaleTimeString());
+            setRefreshing(false);
+          }
         }
-        loadInsights(targetDataset);
+        loadInsights(targetDataset, reqId);
         return;
       }
 
@@ -508,6 +588,8 @@ export default function Home() {
         getRefundAnalytics("ecommerce"),
         getDatasetOverview("ecommerce"),
       ]);
+
+      if (dashboardReqRef.current !== reqId) return;
 
       const [
         summaryResult,
@@ -543,24 +625,72 @@ export default function Home() {
 
       if (anyEndpointFailed) {
         setDashboardError(
-          "Some dashboard endpoints are unavailable. The AI Analyst can still use the existing /query endpoint."
+          "Some dashboard endpoints are unavailable. Datrix can still use the existing /query endpoint."
         );
       }
 
       setLastUpdated(new Date().toLocaleTimeString());
       setRefreshing(false);
-      loadInsights("ecommerce");
+      loadInsights("ecommerce", reqId);
     },
     [activeDataset, loadInsights]
   );
 
   useEffect(() => {
-    loadDashboard(activeDataset);
-  }, [activeDataset, loadDashboard]);
+    let active = true;
+    getCurrentUser()
+      .then((user) => {
+        if (!active) return;
+        if (!user) {
+          router.replace("/login");
+          return;
+        }
+        setCurrentUser(user);
+        setAuthChecking(false);
+      })
+      .catch(() => {
+        if (active) router.replace("/login");
+      });
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
-  function handleSelectDataset(nextDataset: string) {
-    if (nextDataset === activeDataset) return;
-    setActiveDataset(nextDataset);
+  useEffect(() => {
+    if (authChecking || !currentUser) return;
+    loadDashboard(activeDataset);
+  }, [activeDataset, authChecking, currentUser, loadDashboard]);
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutUser();
+    } catch {
+      // Clear local state regardless and return to login screen
+    } finally {
+      setCurrentUser(null);
+      setDatasets([]);
+      setUploadedDatasets([]);
+      setActiveDataset(null);
+      setMessages([]);
+      setExplorerResult(null);
+      setDatasetOverview(null);
+      setSummary(null);
+      setRevenue(null);
+      setProducts(null);
+      setOrders(null);
+      setRefunds(null);
+      setDatasetInsights("");
+      setLoggingOut(false);
+      router.replace("/login");
+    }
+  }
+
+  function handleSelectDataset(nextDataset: string | null) {
+    const normalized = nextDataset === "" ? null : nextDataset;
+    if (normalized === activeDataset) return;
+    setActiveDataset(normalized);
     setExplorerResult(null);
     setChatError("");
   }
@@ -570,11 +700,6 @@ export default function Home() {
       getSystemInfo()
         .then(setSystemInfo)
         .catch(() => setSystemInfo(null));
-    }
-    if (page === "Data Explorer" && online) {
-      getUploadedTables()
-        .then((res) => setUploadedDatasets(res.datasets || []))
-        .catch(() => setUploadedDatasets([]));
     }
   }, [page, online]);
 
@@ -588,32 +713,49 @@ export default function Home() {
     }
 
     setUploadingCsv(true);
+    setUploadStatus("Uploading and validating CSV...");
     setUploadError("");
     setUploadResult(null);
 
     try {
       const result = await uploadCsvFile(selectedCsvFile, customTableName);
+      setUploadStatus("Preparing your dataset...");
       setUploadResult(result);
       setSelectedCsvFile(null);
       setCustomTableName("");
       if (csvInputRef.current) {
         csvInputRef.current.value = "";
       }
-      const updated = await getUploadedTables().catch(() => null);
-      if (updated?.datasets) {
-        setUploadedDatasets(updated.datasets);
-      }
+
       const dsList = await getDashboardDatasets().catch(() => null);
       if (dsList?.datasets) {
         setDatasets(dsList.datasets);
+        setUploadedDatasets(
+          dsList.datasets
+            .filter((d) => d.type === "uploaded" && d.table_name)
+            .map((d) => ({
+              table_name: d.table_name as string,
+              schema: d.schema,
+              row_count: d.row_count,
+              columns: d.columns,
+            }))
+        );
       }
-      setActiveDataset(result.table_name);
+
+      setUploadStatus("Generating your dashboard...");
+      setActiveDataset(result.dataset_id || result.table_name);
+      setPage("Overview");
     } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        router.replace("/login");
+        return;
+      }
       setUploadError(
         error instanceof Error ? error.message : "Failed to upload CSV file."
       );
     } finally {
       setUploadingCsv(false);
+      setUploadStatus("");
     }
   }
 
@@ -632,32 +774,120 @@ export default function Home() {
       setMessages((current) => [
         ...current,
         { role: "user", content: clean },
+        {
+          role: "assistant",
+          streamingPhase: "Understanding question...",
+          data: {},
+        },
       ]);
       setQuestion("");
     }
 
     try {
-      const response = await askAnalyst(clean, activeDataset);
-
       if (mode === "chat") {
-        setMessages((current) => [
-          ...current,
-          { role: "assistant", data: response },
-        ]);
+        const updateLastAssistant = (updater: (prev: Message) => Message) => {
+          setMessages((current) => {
+            const next = [...current];
+            const lastIdx = next.length - 1;
+            const prevMsg = lastIdx >= 0 ? next[lastIdx] : undefined;
+            if (prevMsg && prevMsg.role === "assistant") {
+              next[lastIdx] = updater(prevMsg);
+            }
+            return next;
+          });
+        };
+
+        await askAnalystStream(clean, activeDataset || undefined, {
+          onPhase: (phase) => {
+            updateLastAssistant((prev) => ({
+              ...prev,
+              streamingPhase: phase.message || "Analyzing...",
+            }));
+          },
+          onMetadata: (partial) => {
+            updateLastAssistant((prev) => ({
+              ...prev,
+              streamingPhase: "Streaming response...",
+              data: partial,
+            }));
+          },
+          onToken: (token) => {
+            if (!token) return;
+            updateLastAssistant((prev) => {
+              const prevData: QueryResponse = prev.data ?? {};
+              const intent = prevData.intent;
+              if (intent === "DOCUMENT") {
+                return {
+                  ...prev,
+                  data: {
+                    ...prevData,
+                    answer: `${prevData.answer || ""}${token}`,
+                  },
+                };
+              }
+              if (intent === "HYBRID") {
+                return {
+                  ...prev,
+                  data: {
+                    ...prevData,
+                    result: {
+                      ...(prevData.result ?? {}),
+                      final_answer: `${prevData.result?.final_answer || ""}${token}`,
+                    },
+                  },
+                };
+              }
+              if (intent === "DATA") {
+                const prevInsights =
+                  typeof prevData.result?.insights === "string"
+                    ? prevData.result.insights
+                    : "";
+                return {
+                  ...prev,
+                  data: {
+                    ...prevData,
+                    result: {
+                      ...(prevData.result ?? {}),
+                      insights: `${prevInsights}${token}`,
+                    },
+                  },
+                };
+              }
+              return prev;
+            });
+          },
+          onDone: (finalResponse) => {
+            updateLastAssistant(() => ({
+              role: "assistant",
+              data: finalResponse,
+            }));
+          },
+        });
       } else {
+        const response = await askAnalyst(clean, activeDataset || undefined);
         setExplorerResult(response);
       }
     } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        router.replace("/login");
+        return;
+      }
       const message =
         error instanceof Error
           ? error.message
           : "Unable to contact the API.";
 
       if (mode === "chat") {
-        setMessages((current) => [
-          ...current,
-          { role: "assistant", error: message },
-        ]);
+        setMessages((current) => {
+          const next = [...current];
+          const lastIdx = next.length - 1;
+          const prevMsg = lastIdx >= 0 ? next[lastIdx] : undefined;
+          if (prevMsg && prevMsg.role === "assistant" && !prevMsg.data?.intent) {
+            next[lastIdx] = { role: "assistant", error: message };
+            return next;
+          }
+          return [...current, { role: "assistant", error: message }];
+        });
       } else {
         setChatError(message);
       }
@@ -754,16 +984,28 @@ export default function Home() {
   ];
 
   const activeDatasetInfo = datasets.find((d) => d.id === activeDataset);
-  const activeDatasetLabel =
-    activeDataset === "ecommerce"
-      ? "Original E-Commerce Database"
+  const userUploadedList = datasets.filter((d) => d.type === "uploaded");
+  const demoDatasetInfo = datasets.find((d) => d.id === "ecommerce");
+  const activeDatasetLabel = !activeDataset
+    ? "No dataset selected"
+    : activeDataset === "ecommerce"
+      ? "Demo: Original E-Commerce Database"
       : activeDatasetInfo?.name || datasetOverview?.display_name || activeDataset;
   const activeSuggestedQuestions =
     datasetOverview?.suggested_questions &&
     datasetOverview.suggested_questions.length > 0
       ? datasetOverview.suggested_questions
       : questions;
-  const isUploadedActive = activeDataset !== "ecommerce";
+  const isUploadedActive = Boolean(activeDataset && activeDataset !== "ecommerce");
+  const isDemoActive = activeDataset === "ecommerce";
+
+  if (authChecking || !currentUser) {
+    return (
+      <div className="auth-loading-shell">
+        Loading workspace...
+      </div>
+    );
+  }
 
   return (
     <div className="app-shell">
@@ -772,9 +1014,9 @@ export default function Home() {
           <div className="brand-symbol">
             <Activity size={23} strokeWidth={2.5} />
           </div>
-          <div className="brand-name">analyst</div>
+          <div className="brand-name">Datrix</div>
           <div className="brand-description">
-            BUSINESS INTELLIGENCE
+            DATA ANALYTICS
           </div>
         </div>
 
@@ -786,9 +1028,11 @@ export default function Home() {
             <div style={{ flex: 1, minWidth: 0 }}>
               <div className="workspace-title">Active dataset</div>
               <div className="workspace-subtitle">
-                {isUploadedActive
-                  ? `Uploaded · ${activeDatasetInfo?.row_count ?? datasetOverview?.row_count ?? 0} rows`
-                  : `${activeDatasetInfo?.table_count ?? 11} tables · public`}
+                {!activeDataset
+                  ? "Upload a CSV to begin"
+                  : isUploadedActive
+                    ? `Uploaded · ${activeDatasetInfo?.row_count ?? datasetOverview?.row_count ?? 0} rows`
+                    : `Sample Demo · ${activeDatasetInfo?.table_count ?? 11} tables`}
               </div>
             </div>
           </div>
@@ -796,8 +1040,12 @@ export default function Home() {
           <select
             aria-label="Active dataset"
             className="select-control"
-            value={activeDataset}
-            onChange={(event) => handleSelectDataset(event.target.value)}
+            value={activeDataset || ""}
+            onChange={(event) => {
+              const val = event.target.value;
+              handleSelectDataset(val || null);
+              if (!val) setPage("Overview");
+            }}
             style={{
               width: "100%",
               border: "1px solid var(--border)",
@@ -808,17 +1056,21 @@ export default function Home() {
               background: "white",
             }}
           >
-            {datasets.length === 0 ? (
-              <option value="ecommerce">Original E-Commerce Database</option>
-            ) : (
-              datasets.map((ds) => (
-                <option key={ds.id} value={ds.id}>
-                  {ds.type === "ecommerce"
-                    ? ds.name
-                    : `${ds.name} (${ds.row_count} rows)`}
-                </option>
-              ))
+            <option value="">Upload a new CSV dataset...</option>
+            {userUploadedList.length > 0 && (
+              <optgroup label="Your Uploaded Datasets">
+                {userUploadedList.map((ds) => (
+                  <option key={ds.id} value={ds.id}>
+                    {ds.name} ({ds.row_count} rows)
+                  </option>
+                ))}
+              </optgroup>
             )}
+            <optgroup label="Sample / Demo Dataset">
+              <option value="ecommerce">
+                Demo: Original E-Commerce ({demoDatasetInfo?.row_count ?? 7095} rows)
+              </option>
+            </optgroup>
           </select>
         </div>
 
@@ -847,9 +1099,25 @@ export default function Home() {
         </nav>
 
         <div className="sidebar-bottom">
-          <div className="sidebar-tech">
+          <div className="user-account-card">
+            <div className="user-account-meta">
+              <div className="user-account-name">{currentUser.name}</div>
+              <div className="user-account-email">{currentUser.email}</div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="button"
+              style={{ width: "100%", justifyContent: "center" }}
+            >
+              <LogOut size={15} />
+              <span>{loggingOut ? "Signing out..." : "Sign out"}</span>
+            </button>
+          </div>
+          <div className="sidebar-tech" style={{ marginTop: 12 }}>
             <strong style={{ color: "#57544d" }}>
-              ANALYST PLATFORM
+              DATRIX PLATFORM
             </strong>
             <br />
             PostgreSQL · Llama 3.2
@@ -868,6 +1136,18 @@ export default function Home() {
           </div>
 
           <div className="topbar-actions">
+            {isDemoActive && (
+              <span
+                className="intent-tag"
+                style={{
+                  marginBottom: 0,
+                  background: "#f3efe6",
+                  color: "#6e5630",
+                }}
+              >
+                DEMO DATA
+              </span>
+            )}
             <span className="intent-tag" style={{ marginBottom: 0 }}>
               {activeDatasetLabel}
             </span>
@@ -900,7 +1180,229 @@ export default function Home() {
         </header>
 
         <div className="content">
-          {page === "Overview" && (
+          {page === "Overview" && !activeDataset && (
+            <>
+              <div className="eyebrow">
+                {today} &nbsp; — &nbsp; DATRIX
+              </div>
+
+              <div className="page-heading-row">
+                <div>
+                  <h1 className="page-title">
+                    Your Data. Your Questions. Your Intelligence.
+                    <span className="title-mark">↗</span>
+                  </h1>
+                  <p className="page-subtitle">
+                    Upload your dataset and let AI uncover trends, answer questions, and turn raw data into actionable insights.
+                  </p>
+                </div>
+              </div>
+
+              <div className="page-section">
+                <Panel
+                  title="Start analysing your data"
+                  subtitle="Upload a CSV file to generate your first AI-powered dashboard."
+                >
+                  <form
+                    onSubmit={handleCsvUpload}
+                    style={{
+                      marginTop: 18,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 14,
+                    }}
+                  >
+                    <input
+                      ref={csvInputRef}
+                      type="file"
+                      accept=".csv,text/csv"
+                      className="sr-only-input"
+                      onChange={(event) => {
+                        selectCsvFile(event.target.files?.[0] || null);
+                      }}
+                    />
+
+                    <div
+                      className={`upload-dropzone ${dragActive ? "dragging" : ""}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => {
+                        if (!uploadingCsv) csvInputRef.current?.click();
+                      }}
+                      onKeyDown={(event) => {
+                        if (
+                          !uploadingCsv &&
+                          (event.key === "Enter" || event.key === " ")
+                        ) {
+                          event.preventDefault();
+                          csvInputRef.current?.click();
+                        }
+                      }}
+                      onDragOver={(event) => {
+                        event.preventDefault();
+                        setDragActive(true);
+                      }}
+                      onDragLeave={(event) => {
+                        event.preventDefault();
+                        setDragActive(false);
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        setDragActive(false);
+                        if (uploadingCsv) return;
+                        const dropped = event.dataTransfer.files?.[0] || null;
+                        selectCsvFile(dropped);
+                      }}
+                    >
+                      <div className="upload-dropzone-icon">
+                        <Upload size={22} />
+                      </div>
+                      <div style={{ fontWeight: 600, fontSize: 15 }}>
+                        {selectedCsvFile
+                          ? selectedCsvFile.name
+                          : "Drag and drop your CSV file here"}
+                      </div>
+                      <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
+                        {selectedCsvFile
+                          ? `Ready to upload · ${(selectedCsvFile.size / 1024).toFixed(1)} KB`
+                          : "Supported format: CSV · Max size 10 MB · Up to 100,000 rows & 100 columns"}
+                      </div>
+                      <div style={{ marginTop: 14 }}>
+                        <button
+                          type="button"
+                          className="button"
+                          disabled={uploadingCsv}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setUploadError("");
+                            csvInputRef.current?.click();
+                          }}
+                        >
+                          <Table2 size={16} />
+                          Choose CSV
+                        </button>
+                      </div>
+                    </div>
+
+                    <input
+                      className="query-box"
+                      value={customTableName}
+                      onChange={(event) =>
+                        setCustomTableName(event.target.value)
+                      }
+                      placeholder="Optional dataset name (defaults to CSV file name)"
+                    />
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                      <button
+                        className="button button-primary"
+                        type="submit"
+                        disabled={uploadingCsv}
+                      >
+                        {uploadingCsv ? (
+                          <Loader2 size={16} className="animate-spin" />
+                        ) : (
+                          <Upload size={16} />
+                        )}
+                        {uploadingCsv ? "Uploading..." : "Upload CSV"}
+                      </button>
+
+                      {uploadStatus && (
+                        <span className="muted" style={{ fontSize: 13 }}>
+                          {uploadStatus}
+                        </span>
+                      )}
+                    </div>
+                  </form>
+
+                  {uploadError && (
+                    <div className="error-state" style={{ marginTop: 14 }}>
+                      {uploadError}
+                    </div>
+                  )}
+
+                  {uploadResult && (
+                    <div
+                      style={{
+                        marginTop: 16,
+                        padding: 14,
+                        borderRadius: 8,
+                        border: "1px solid #cce3d2",
+                        background: "#f2f8f4",
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, color: "#166534" }}>
+                        Uploaded {uploadResult.table_name} ({uploadResult.rows_imported} rows)
+                      </div>
+                    </div>
+                  )}
+                </Panel>
+              </div>
+
+              {userUploadedList.length > 0 && (
+                <div className="page-section">
+                  <Panel
+                    title="Your uploaded datasets"
+                    subtitle="Select a previously uploaded CSV dataset to open its dashboard."
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        gap: 10,
+                        marginTop: 16,
+                      }}
+                    >
+                      {userUploadedList.map((ds) => (
+                        <button
+                          key={ds.id}
+                          type="button"
+                          className="button"
+                          onClick={() => handleSelectDataset(ds.id)}
+                        >
+                          <Database size={15} />
+                          {ds.name} ({ds.row_count} rows)
+                        </button>
+                      ))}
+                    </div>
+                  </Panel>
+                </div>
+              )}
+
+              <div className="page-section">
+                <Panel
+                  title="Sample / Demo Dataset (Optional)"
+                  subtitle="Preview the platform using the built-in sample e-commerce database without uploading a file."
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      flexWrap: "wrap",
+                      gap: 12,
+                      marginTop: 14,
+                    }}
+                  >
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      Sample E-Commerce Dataset · {demoDatasetInfo?.table_count ?? 11} tables ·{" "}
+                      {demoDatasetInfo?.row_count ?? 7095} rows (clearly marked as demo data)
+                    </span>
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => handleSelectDataset("ecommerce")}
+                    >
+                      <Sparkles size={15} />
+                      Explore Demo Dataset
+                    </button>
+                  </div>
+                </Panel>
+              </div>
+            </>
+          )}
+
+          {page === "Overview" && activeDataset && (
             <>
               <div className="eyebrow">
                 {today} &nbsp; — &nbsp; EXECUTIVE OVERVIEW
@@ -911,7 +1413,7 @@ export default function Home() {
                   <h1 className="page-title">
                     {isUploadedActive
                       ? activeDatasetLabel
-                      : "Your business at a glance"}
+                      : "Sample E-Commerce Overview"}
                     <span className="title-mark">↗</span>
                   </h1>
                   <p className="page-subtitle">
@@ -919,11 +1421,18 @@ export default function Home() {
                       ? `Uploaded dataset (${activeDataset}) · ${
                           datasetOverview?.row_count ?? 0
                         } rows · ${datasetOverview?.column_count ?? 0} columns`
-                      : "A clear view of how your business is performing."}
+                      : "Sample / Demo dataset (11 e-commerce tables). Upload your own CSV anytime."}
                   </p>
                 </div>
 
                 <div className="heading-actions">
+                  <button
+                    className="button"
+                    onClick={() => handleSelectDataset(null)}
+                  >
+                    <Upload size={17} />
+                    Upload new CSV
+                  </button>
                   <button
                     className="button"
                     onClick={() => setPage("Data Explorer")}
@@ -982,7 +1491,19 @@ export default function Home() {
               )}
 
               {isUploadedActive ? (
-                datasetOverview?.is_empty ? (
+                refreshing && !datasetOverview ? (
+                  <div className="page-section">
+                    <Panel
+                      title="Generating your dashboard..."
+                      subtitle={`Preparing metrics, charts, and breakdowns for ${activeDataset}.`}
+                    >
+                      <div className="loading" style={{ paddingTop: 12 }}>
+                        <Loader2 size={16} className="animate-spin" />
+                        &nbsp; Generating your dashboard...
+                      </div>
+                    </Panel>
+                  </div>
+                ) : datasetOverview?.is_empty ? (
                   <div className="page-section">
                     <Panel
                       title="Empty dataset"
@@ -1505,7 +2026,7 @@ export default function Home() {
               )}
 
               <p className="footer-note">
-                Analyst · Business Intelligence Platform
+                Datrix · AI-Powered Data Analytics Platform
               </p>
             </>
           )}
@@ -1520,9 +2041,11 @@ export default function Home() {
                 <div>
                   <h1 className="page-title">AI Analyst</h1>
                   <p className="page-subtitle">
-                    {isUploadedActive
-                      ? `Querying uploaded dataset: ${activeDatasetLabel} (${activeDataset}) · Policy documents also available`
-                      : "Ask questions about business data and company documents."}
+                    {!activeDataset
+                      ? "Upload a CSV dataset to analyse your own data, or ask about company policy documents."
+                      : isUploadedActive
+                        ? `Querying uploaded dataset: ${activeDatasetLabel} (${activeDataset}) · Policy documents also available`
+                        : "Querying Demo E-Commerce dataset and company documents."}
                   </p>
                 </div>
 
@@ -1534,15 +2057,47 @@ export default function Home() {
                 </button>
               </div>
 
+              {!activeDataset && (
+                <div className="page-section">
+                  <Panel
+                    title="Upload a dataset to get started"
+                    subtitle="No dataset is currently selected. Upload your CSV to ask natural-language data questions, or explore the optional demo dataset."
+                  >
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => setPage("Overview")}
+                      >
+                        <Upload size={16} />
+                        Upload CSV dataset
+                      </button>
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() => handleSelectDataset("ecommerce")}
+                      >
+                        <Sparkles size={16} />
+                        Explore Demo Dataset
+                      </button>
+                    </div>
+                  </Panel>
+                </div>
+              )}
+
               <div className="page-section">
                 <div className="panel">
                   <div className="panel-title">
-                    Suggested questions ({activeDatasetLabel})
+                    {activeDataset
+                      ? `Suggested questions (${activeDatasetLabel})`
+                      : "Policy document questions"}
                   </div>
                   <div className="panel-description">
                     {isUploadedActive
                       ? "Generated dynamically from the active dataset schema."
-                      : "Start with a business question or ask about a policy."}
+                      : !activeDataset
+                        ? "Ask about company policies now, or upload a CSV dataset first."
+                        : "Start with a sample demo question or ask about a policy."}
                   </div>
 
                   <div
@@ -1553,7 +2108,14 @@ export default function Home() {
                       marginTop: 15,
                     }}
                   >
-                    {activeSuggestedQuestions.map((item) => (
+                    {(activeDataset
+                      ? activeSuggestedQuestions
+                      : [
+                          "Explain the return policy.",
+                          "What is the shipping policy?",
+                          "How are payment refunds processed?",
+                        ]
+                    ).map((item) => (
                       <button
                         key={item}
                         className="button"
@@ -1579,7 +2141,7 @@ export default function Home() {
                     <div className="chat-role">
                       {message.role === "user"
                         ? "YOU"
-                        : "ANALYST"}
+                        : "DATRIX"}
                     </div>
 
                     {message.role === "user" ? (
@@ -1590,9 +2152,19 @@ export default function Home() {
                       <div className="error-state">
                         {message.error}
                       </div>
-                    ) : message.data ? (
-                      <AnswerView data={message.data} />
-                    ) : null}
+                    ) : (
+                      <>
+                        {message.streamingPhase ? (
+                          <div className="stream-status-pill" style={{ marginBottom: 10 }}>
+                            <Loader2 size={13} className="animate-spin" />
+                            <span>{message.streamingPhase}</span>
+                          </div>
+                        ) : null}
+                        {message.data && (message.data.intent || message.data.answer || message.data.result || message.data.message) ? (
+                          <AnswerView data={message.data} />
+                        ) : null}
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1678,9 +2250,7 @@ export default function Home() {
                       accept=".csv,text/csv"
                       className="sr-only-input"
                       onChange={(event) => {
-                        const file = event.target.files?.[0] || null;
-                        setSelectedCsvFile(file);
-                        setUploadError("");
+                        selectCsvFile(event.target.files?.[0] || null);
                       }}
                     />
 
@@ -1721,7 +2291,7 @@ export default function Home() {
                       placeholder="Optional table name (defaults to CSV file name)"
                     />
 
-                    <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
                       <button
                         className="button button-primary"
                         type="submit"
@@ -1734,6 +2304,12 @@ export default function Home() {
                         )}
                         {uploadingCsv ? "Uploading..." : "Upload CSV"}
                       </button>
+
+                      {uploadStatus && (
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {uploadStatus}
+                        </span>
+                      )}
                     </div>
                   </form>
 
@@ -1792,19 +2368,9 @@ export default function Home() {
                   {uploadedDatasets.length > 0 && (
                     <div style={{ marginTop: 18 }}>
                       <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
-                        Available datasets (click to switch active dashboard &amp; query context):
+                        Your uploaded datasets (click to switch active dashboard &amp; query context):
                       </div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                        <button
-                          type="button"
-                          className={`button ${
-                            activeDataset === "ecommerce" ? "button-primary" : ""
-                          }`}
-                          style={{ minHeight: 34, fontSize: 12 }}
-                          onClick={() => handleSelectDataset("ecommerce")}
-                        >
-                          Original E-Commerce Database
-                        </button>
                         {uploadedDatasets.map((ds) => (
                           <button
                             key={ds.table_name}
@@ -1820,6 +2386,16 @@ export default function Home() {
                             {ds.table_name} ({ds.row_count} rows)
                           </button>
                         ))}
+                        <button
+                          type="button"
+                          className={`button ${
+                            activeDataset === "ecommerce" ? "button-primary" : ""
+                          }`}
+                          style={{ minHeight: 34, fontSize: 12 }}
+                          onClick={() => handleSelectDataset("ecommerce")}
+                        >
+                          Demo: Original E-Commerce
+                        </button>
                       </div>
                     </div>
                   )}
@@ -1908,12 +2484,40 @@ export default function Home() {
               </h1>
 
               <p className="page-subtitle">
-                {isUploadedActive
-                  ? `Statistical profile, charts, and AI insights for ${activeDatasetLabel} (${activeDataset}).`
-                  : "Explore revenue, product performance, order activity and customer refunds."}
+                {!activeDataset
+                  ? "Upload a CSV dataset to generate automated statistics, charts, and AI insights."
+                  : isUploadedActive
+                    ? `Statistical profile, charts, and AI insights for ${activeDatasetLabel} (${activeDataset}).`
+                    : "Sample / Demo dataset: revenue, product performance, order activity and customer refunds."}
               </p>
 
-              {isUploadedActive ? (
+              {!activeDataset ? (
+                <div className="page-section">
+                  <Panel
+                    title="Upload a dataset to get started"
+                    subtitle="Business Insights automatically generates column statistics, charts, and AI summaries once a dataset is active."
+                  >
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => setPage("Overview")}
+                      >
+                        <Upload size={16} />
+                        Upload CSV dataset
+                      </button>
+                      <button
+                        type="button"
+                        className="button"
+                        onClick={() => handleSelectDataset("ecommerce")}
+                      >
+                        <Sparkles size={16} />
+                        Explore Demo Dataset
+                      </button>
+                    </div>
+                  </Panel>
+                </div>
+              ) : isUploadedActive ? (
                 <>
                   <div className="kpi-grid">
                     {(datasetOverview?.kpis || []).slice(0, 4).map((metric) => (
@@ -2386,7 +2990,7 @@ export default function Home() {
               <div className="page-section">
                 <Panel
                   title="Technology stack"
-                  subtitle="Components used by the Analyst platform"
+                  subtitle="Components used by the Datrix platform"
                 >
                   {[
                     ["Frontend", "Next.js / TypeScript"],

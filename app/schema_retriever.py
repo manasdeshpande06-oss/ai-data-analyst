@@ -58,6 +58,9 @@ def is_uploaded_table(table_name, schema_info=None):
 
 
 def _strip_upload_prefix(table_name):
+    stripped = re.sub(r"^uploaded_u_[0-9a-f]{8}_", "", table_name)
+    if stripped != table_name:
+        return stripped
     if table_name.startswith("uploaded_"):
         return table_name[len("uploaded_"):]
     return table_name
@@ -289,13 +292,26 @@ def get_related_tables(table_name, schema):
     return related
 
 
-def select_tables_with_ambiguity_check(question, top_k=3, dataset=None):
+def select_tables_with_ambiguity_check(
+    question,
+    top_k=3,
+    dataset=None,
+    allowed_uploaded_tables=None,
+):
     """
-    Dynamically select the most relevant tables for a question across both
-    `uploaded` and `public` schemas, or scope explicitly to `dataset` when
+    Dynamically select the most relevant tables for a question across authorized
+    `uploaded` tables and `public` schema, or scope explicitly to `dataset` when
     provided ("ecommerce" or a specific uploaded table name).
     """
     schema = inspect_database()
+
+    if allowed_uploaded_tables is not None:
+        allowed_set = set(allowed_uploaded_tables)
+        schema = {
+            name: info
+            for name, info in schema.items()
+            if (not is_uploaded_table(name, info)) or (name in allowed_set)
+        }
 
     if dataset == "ecommerce":
         schema = {
@@ -470,11 +486,12 @@ def select_tables_with_ambiguity_check(question, top_k=3, dataset=None):
     }
 
 
-def retrieve_relevant_tables(question, top_k=3, dataset=None):
+def retrieve_relevant_tables(question, top_k=3, dataset=None, allowed_uploaded_tables=None):
     return select_tables_with_ambiguity_check(
         question,
         top_k=top_k,
         dataset=dataset,
+        allowed_uploaded_tables=allowed_uploaded_tables,
     )["tables"]
 
 

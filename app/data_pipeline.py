@@ -1,3 +1,6 @@
+import logging
+import time
+
 from app.schema_retriever import select_tables_with_ambiguity_check
 from app.sql_generator import generate_sql, correct_sql
 from app.sql_validator import validate_sql
@@ -6,14 +9,28 @@ from app.sql_executor import (
     validate_sql_against_database
 )
 
+perf_logger = logging.getLogger("ai_analyst.perf")
 
-def run_data_question(question, dataset=None):
+
+def run_data_question(
+    question,
+    dataset=None,
+    user_context=None,
+    allowed_uploaded_tables=None,
+):
 
     print("\n" + "=" * 70)
     print("AI DATA ANALYST")
     print("=" * 70)
 
-    selection = select_tables_with_ambiguity_check(question, dataset=dataset)
+    t_schema0 = time.perf_counter()
+    selection = select_tables_with_ambiguity_check(
+        question,
+        dataset=dataset,
+        allowed_uploaded_tables=allowed_uploaded_tables,
+    )
+    schema_ms = (time.perf_counter() - t_schema0) * 1000
+
     if selection.get("ambiguous"):
         return {
             "clarification_needed": True,
@@ -21,10 +38,33 @@ def run_data_question(question, dataset=None):
             "candidate_tables": selection["candidate_tables"],
         }
 
+    retrieved_schema = selection.get("tables") or {}
+
+    allowed_sql_tables = None
+    if dataset == "ecommerce":
+        from app.schema_inspector import inspect_database
+        full_schema = inspect_database()
+        allowed_sql_tables = {
+            name for name, info in full_schema.items()
+            if not (name.startswith("uploaded_") or info.get("schema") == "uploaded")
+        }
+    elif dataset:
+        allowed_sql_tables = {dataset}
+    elif allowed_uploaded_tables is not None:
+        from app.schema_inspector import inspect_database
+        full_schema = inspect_database()
+        public_names = {
+            name for name, info in full_schema.items()
+            if not (name.startswith("uploaded_") or info.get("schema") == "uploaded")
+        }
+        allowed_sql_tables = public_names | set(allowed_uploaded_tables)
+
     # 1. Generate SQL
     print("\n[1] Generating SQL...")
 
-    sql = generate_sql(question, dataset=dataset)
+    t_sql0 = time.perf_counter()
+    sql = generate_sql(question, dataset=dataset, retrieved_schema=retrieved_schema)
+    sql_gen_ms = (time.perf_counter() - t_sql0) * 1000
 
     if not sql:
         return {
@@ -34,16 +74,16 @@ def run_data_question(question, dataset=None):
     print("\nGenerated SQL:")
     print(sql)
 
-    
     # 2. Validate and correct SQL
     print("\n[2] Validating SQL...")
 
     max_attempts = 2
     result = None
+    t_val0 = time.perf_counter()
 
     for attempt in range(max_attempts + 1):
 
-        valid, message = validate_sql(sql)
+        valid, message = validate_sql(sql, allowed_tables=allowed_sql_tables)
 
         if not valid:
             error_message = message
@@ -53,7 +93,7 @@ def run_data_question(question, dataset=None):
             print("SQL syntax validation passed.")
 
             schema_valid, schema_message = (
-                validate_sql_against_database(sql)
+                validate_sql_against_database(sql, user_context=user_context)
             )
 
             if schema_valid:
@@ -75,12 +115,15 @@ def run_data_question(question, dataset=None):
             f"({attempt + 1}/{max_attempts})..."
         )
 
+        t_corr0 = time.perf_counter()
         corrected_sql = correct_sql(
             question,
             sql,
             error_message,
             dataset=dataset,
+            retrieved_schema=retrieved_schema,
         )
+        sql_gen_ms += (time.perf_counter() - t_corr0) * 1000
 
         if not corrected_sql:
             return {
@@ -93,10 +136,22 @@ def run_data_question(question, dataset=None):
         print("\nCorrected SQL:")
         print(sql)
 
+    sql_val_ms = (time.perf_counter() - t_val0) * 1000
+
     # 3. Execute validated SQL
     print("\n[3] Executing SQL...")
 
-    result = execute_sql(sql)
+    t_exec0 = time.perf_counter()
+    result = execute_sql(sql, user_context=user_context)
+    sql_exec_ms = (time.perf_counter() - t_exec0) * 1000
+
+    perf_logger.info(
+        "data_pipeline schema_ms=%.1f sql_gen_ms=%.1f sql_val_ms=%.1f sql_exec_ms=%.1f",
+        schema_ms,
+        sql_gen_ms,
+        sql_val_ms,
+        sql_exec_ms,
+    )
 
     if "error" in result:
         print("Database error:")

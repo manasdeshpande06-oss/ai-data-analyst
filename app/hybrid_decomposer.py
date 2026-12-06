@@ -44,15 +44,20 @@ USER QUESTION:
 """
 
     response = chat(
-    model="llama3.2:3b",
-    messages=[
-        {
-            "role": "user",
-            "content": prompt
-        }
-    ],
-    format="json"
-)
+        model="llama3.2:3b",
+        messages=[
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        options={
+            "temperature": 0,
+            "num_predict": 140,
+        },
+        keep_alive="10m",
+        format="json"
+    )
     content = response["message"]["content"].strip()
 
     print("\nRAW LLM RESPONSE:")

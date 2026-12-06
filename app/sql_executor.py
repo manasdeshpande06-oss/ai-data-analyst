@@ -3,12 +3,13 @@ import os
 
 import psycopg2
 from dotenv import load_dotenv
+from app.schema_inspector import get_connection
 
 
 # Load environment variables
 load_dotenv()
 
-# Database configuration
+# Database configuration (kept for backward compatibility)
 DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
@@ -23,19 +24,29 @@ if not DB_CONFIG["password"]:
     )
 
 
-def execute_sql(sql):
+def _apply_rls_context(cursor, user_context):
+    """Apply transaction-local PostgreSQL RLS user context settings."""
+    if not user_context:
+        cursor.execute("SELECT set_config('app.current_user_id', '', true), set_config('app.current_user_role', 'anonymous', true)")
+        return
+    uid = str(user_context.get("user_id") or "")
+    role = str(user_context.get("role") or "user")
+    cursor.execute(
+        "SELECT set_config('app.current_user_id', %s, true), set_config('app.current_user_role', %s, true)",
+        (uid, role),
+    )
+
+
+def execute_sql(sql, user_context=None):
     """
     Execute SQL after validation.
-    Uses a read-only PostgreSQL transaction.
+    Uses a pooled read-only PostgreSQL transaction with transaction-local RLS context.
     """
 
     connection = None
 
     try:
-        connection = psycopg2.connect(**DB_CONFIG)
-
-        # Enforce read-only transaction
-        connection.set_session(readonly=True)
+        connection = get_connection()
 
         with connection.cursor() as cursor:
 
@@ -43,6 +54,7 @@ def execute_sql(sql):
 
             # Limit query execution time to 10 seconds
             cursor.execute("SET LOCAL statement_timeout = '10s'")
+            _apply_rls_context(cursor, user_context)
 
             cursor.execute(sql)
 
@@ -99,7 +111,7 @@ if __name__ == "__main__":
             print(row)
 
 
-def validate_sql_against_database(sql):
+def validate_sql_against_database(sql, user_context=None):
     """
     Validate table and column references using PostgreSQL EXPLAIN.
     Does not execute the SELECT query.
@@ -108,12 +120,12 @@ def validate_sql_against_database(sql):
     connection = None
 
     try:
-        connection = psycopg2.connect(**DB_CONFIG)
-        connection.set_session(readonly=True)
+        connection = get_connection()
 
         with connection.cursor() as cursor:
             cursor.execute("SET LOCAL search_path TO public, uploaded")
             cursor.execute("SET LOCAL statement_timeout = '10s'")
+            _apply_rls_context(cursor, user_context)
 
             # EXPLAIN without ANALYZE plans the query; it does not run it.
             cursor.execute("EXPLAIN " + sql)

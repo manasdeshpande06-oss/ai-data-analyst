@@ -191,8 +191,10 @@ def classify_with_llm(question):
                 }
             ],
             options={
-                "temperature": 0
+                "temperature": 0,
+                "num_predict": 80,
             },
+            keep_alive="10m",
             format="json"
         )
 
@@ -246,9 +248,9 @@ def is_general_conversation(question):
 # UPLOADED DATASET SCHEMA MATCHING
 # =========================================================
 
-def _matches_uploaded_dataset(question, dataset=None):
+def _matches_uploaded_dataset(question, dataset=None, allowed_uploaded_tables=None):
     """
-    Check if a question references an uploaded table or its columns
+    Check if a question references an authorized uploaded table or its columns
     when rule-based business keywords did not match.
     """
     try:
@@ -259,18 +261,19 @@ def _matches_uploaded_dataset(question, dataset=None):
 
     q_lower = normalize_question(question)
     doc_word_set = set(DOCUMENT_KEYWORDS)
+    allowed_set = set(allowed_uploaded_tables) if allowed_uploaded_tables is not None else None
 
     for table_name, info in schema.items():
         if not (table_name.startswith("uploaded_") or info.get("schema") == "uploaded"):
             continue
+        if allowed_set is not None and table_name not in allowed_set:
+            continue
         if dataset and dataset != "ecommerce" and table_name != dataset:
             continue
 
-        display_name = (
-            table_name[len("uploaded_"):]
-            if table_name.startswith("uploaded_")
-            else table_name
-        )
+        display_name = re.sub(r"^uploaded_u_[0-9a-f]{8}_", "", table_name)
+        if display_name == table_name and table_name.startswith("uploaded_"):
+            display_name = table_name[len("uploaded_"):]
         table_words = [
             w for w in display_name.lower().replace("_", " ").split()
             if len(w) >= 3 and w not in doc_word_set
@@ -301,7 +304,7 @@ def _matches_uploaded_dataset(question, dataset=None):
 # PUBLIC CLASSIFICATION FUNCTION
 # =========================================================
 
-def classify_intent_detailed(question, dataset=None):
+def classify_intent_detailed(question, dataset=None, allowed_uploaded_tables=None):
 
     if not question or not question.strip():
 
@@ -333,7 +336,11 @@ def classify_intent_detailed(question, dataset=None):
             "reason": "Recognized business data or document keywords."
         }
 
-    if dataset != "ecommerce" and _matches_uploaded_dataset(question, dataset=dataset):
+    if dataset != "ecommerce" and _matches_uploaded_dataset(
+        question,
+        dataset=dataset,
+        allowed_uploaded_tables=allowed_uploaded_tables,
+    ):
 
         return {
             "intent": "DATA",

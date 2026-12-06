@@ -217,6 +217,26 @@ def generate_insights(question, result_facts):
         return "Insufficient numerical data to generate business insights."
 
     # Handle single aggregate results directly using Python.
+    if result_facts.get("result_type") == "single_aggregate":
+        value = result_facts.get("value")
+        metric = result_facts.get("column", "value")
+
+        if not isinstance(value, (int, float)):
+            return "Unable to generate insights: invalid aggregate value."
+
+        formatted_value = f"{value:,.2f}"
+        metric_name = str(metric).replace("_", " ")
+
+        return (
+            f"Key Finding:\n"
+            f"The {metric_name} is {formatted_value}.\n\n"
+            f"Important Observations:\n"
+            f"A single aggregate value was returned.\n\n"
+            f"Business Interpretation:\n"
+            f"The SQL query returned {formatted_value} "
+            f"for {metric_name}."
+        )
+
     for metric, details in result_facts.items():
 
         if (
@@ -242,6 +262,76 @@ def generate_insights(question, result_facts):
             )
 
     facts_json = json.dumps(result_facts, indent=2)
+
+    numeric_summaries = [
+        (key, details)
+        for key, details in result_facts.items()
+        if isinstance(details, dict)
+        and {"count", "total", "average", "minimum", "maximum"}.issubset(details.keys())
+    ]
+
+    top_3 = result_facts.get("top_3")
+    bottom_3 = result_facts.get("bottom_3")
+    top_3_shares = result_facts.get("top_3_shares")
+    top_3_combined_share = result_facts.get("top_3_combined_share")
+
+    if isinstance(top_3, list) and top_3 and numeric_summaries:
+        metric_key, summary = numeric_summaries[0]
+        metric_label = str(metric_key).replace("_", " ")
+        leader = top_3[0]
+        leader_share_note = ""
+        if isinstance(top_3_shares, list) and top_3_shares:
+            pct = top_3_shares[0].get("percentage")
+            if isinstance(pct, (int, float)):
+                leader_share_note = f" ({pct}% of returned rows)"
+
+        obs_parts = [
+            f"Top entries: "
+            + ", ".join(
+                f"{item.get('category')} ({item.get('value'):,.2f})"
+                if isinstance(item.get("value"), (int, float))
+                else f"{item.get('category')} ({item.get('value')})"
+                for item in top_3
+            )
+            + ".",
+            f"Across {summary['count']} returned rows, {metric_label} totals {summary['total']:,.2f} "
+            f"with an average of {summary['average']:,.2f} "
+            f"(range {summary['minimum']:,.2f} to {summary['maximum']:,.2f}).",
+        ]
+        if isinstance(top_3_combined_share, (int, float)):
+            obs_parts.append(
+                f"The top {len(top_3)} entries account for {top_3_combined_share}% of the returned rows."
+            )
+        elif isinstance(bottom_3, list) and bottom_3 and len(top_3) > 1:
+            lowest = bottom_3[-1]
+            if isinstance(lowest.get("value"), (int, float)):
+                obs_parts.append(
+                    f"Lowest returned entry: {lowest.get('category')} ({lowest.get('value'):,.2f})."
+                )
+
+        leader_val = leader.get("value")
+        leader_val_str = f"{leader_val:,.2f}" if isinstance(leader_val, (int, float)) else str(leader_val)
+        return (
+            f"Key Finding:\n"
+            f"{leader.get('category')} has the highest {metric_label} at {leader_val_str}{leader_share_note}.\n\n"
+            f"Important Observations:\n"
+            f"{' '.join(obs_parts)}\n\n"
+            f"Business Interpretation:\n"
+            f"The returned query rows establish the distribution of {metric_label} across {summary['count']} groups."
+        )
+
+    if numeric_summaries:
+        metric_key, summary = numeric_summaries[0]
+        metric_label = str(metric_key).replace("_", " ")
+        return (
+            f"Key Finding:\n"
+            f"Across {summary['count']} returned rows, {metric_label} averages {summary['average']:,.2f} "
+            f"(total {summary['total']:,.2f}).\n\n"
+            f"Important Observations:\n"
+            f"Values range from a minimum of {summary['minimum']:,.2f} to a maximum of {summary['maximum']:,.2f}.\n\n"
+            f"Business Interpretation:\n"
+            f"These metrics summarize the {summary['count']} rows returned for this query."
+        )
 
     prompt = f"""
 You are a careful business data analyst.
@@ -290,7 +380,8 @@ Return only the insights.
             messages=[
                 {"role": "user", "content": prompt}
             ],
-            options={"temperature": 0}
+            options={"temperature": 0, "num_predict": 180},
+            keep_alive="10m",
         )
 
         generated_text = response.message.content.strip()

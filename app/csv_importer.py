@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import tempfile
+import uuid
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -13,6 +14,8 @@ import psycopg2
 from dotenv import load_dotenv
 from psycopg2 import sql
 from psycopg2.extras import execute_values
+
+from app.schema_inspector import invalidate_schema_cache
 
 load_dotenv()
 
@@ -495,14 +498,29 @@ def _iter_converted_batches(binary_file, col_types: list[str], num_cols: int):
         text_stream.detach()
 
 
-def ingest_csv_file(upload_file, custom_table_name: str | None = None) -> dict:
+def ingest_csv_file(
+    upload_file,
+    custom_table_name: str | None = None,
+    owner_user_id: str | None = None,
+) -> dict:
     """
     Validate an uploaded FastAPI UploadFile CSV, create a PostgreSQL table in the
-    isolated `uploaded` schema, import rows transactionally, and grant SELECT
-    access to the existing read-only query role.
+    isolated `uploaded` schema, import rows transactionally, enable per-user RLS
+    when owned by an authenticated user, and grant SELECT access to ai_analyst_readonly.
     """
     _validate_upload_metadata(upload_file.filename, upload_file.content_type)
-    table_name = normalize_table_name(upload_file.filename, custom_table_name)
+    normalized_name = normalize_table_name(upload_file.filename, custom_table_name)
+
+    owner_uuid: str | None = None
+    display_name: str | None = None
+    if owner_user_id is not None:
+        from app.datasets_store import build_user_physical_table_name, humanize_dataset_name
+
+        owner_uuid = str(uuid.UUID(str(owner_user_id)))
+        display_name = humanize_dataset_name(normalized_name)
+        table_name = build_user_physical_table_name(owner_uuid, normalized_name)
+    else:
+        table_name = normalized_name
 
     upload_file.file.seek(0)
     spooled = _spool_and_validate_stream(upload_file.file)
@@ -511,9 +529,29 @@ def ingest_csv_file(upload_file, custom_table_name: str | None = None) -> dict:
     try:
         columns, col_types, expected_rows = analyze_csv_stream(spooled)
         connection = get_ingest_connection()
+        dataset_id: str | None = None
 
         with connection.cursor() as cursor:
-            # Ensure table does not already exist in uploaded or public schemas
+            if owner_uuid is not None:
+                cursor.execute(
+                    """
+                    SELECT 1
+                    FROM app_auth.datasets
+                    WHERE owner_user_id = %s
+                      AND lower(display_name) = lower(%s)
+                      AND status = 'active'
+                    LIMIT 1;
+                    """,
+                    (owner_uuid, display_name),
+                )
+                if cursor.fetchone() is not None:
+                    raise CSVUploadError(
+                        f"You already uploaded a dataset named '{display_name}'. "
+                        "Please rename your CSV file or provide a different table name.",
+                        status_code=409,
+                    )
+
+            # Ensure physical table does not already exist in uploaded or public schemas
             cursor.execute(
                 """
                 SELECT 1
@@ -524,11 +562,17 @@ def ingest_csv_file(upload_file, custom_table_name: str | None = None) -> dict:
                 (UPLOAD_SCHEMA, table_name),
             )
             if cursor.fetchone() is not None:
-                raise CSVUploadError(
-                    f"Dataset table '{table_name}' already exists. "
-                    "Please rename your CSV file or provide a different table name.",
-                    status_code=409,
-                )
+                if owner_uuid is not None:
+                    # Append short random suffix on rare physical collision (e.g. truncated long name)
+                    suffix = uuid.uuid4().hex[:6]
+                    max_base = max(1, MAX_IDENTIFIER_LENGTH - len(suffix) - 1)
+                    table_name = f"{table_name[:max_base].rstrip('_')}_{suffix}"
+                else:
+                    raise CSVUploadError(
+                        f"Dataset table '{table_name}' already exists. "
+                        "Please rename your CSV file or provide a different table name.",
+                        status_code=409,
+                    )
 
             column_defs = sql.SQL(", ").join(
                 sql.SQL("{} {}").format(sql.Identifier(col), sql.SQL(pg_type))
@@ -560,7 +604,51 @@ def ingest_csv_file(upload_file, custom_table_name: str | None = None) -> dict:
             )
             cursor.execute(grant_stmt)
 
+            if owner_uuid is not None:
+                enable_rls_stmt = sql.SQL("ALTER TABLE {}.{} ENABLE ROW LEVEL SECURITY;").format(
+                    sql.Identifier(UPLOAD_SCHEMA),
+                    sql.Identifier(table_name),
+                )
+                cursor.execute(enable_rls_stmt)
+
+                policy_stmt = sql.SQL(
+                    "CREATE POLICY user_isolation_select ON {}.{} "
+                    "FOR SELECT TO {} "
+                    "USING (current_setting('app.current_user_id', true) = {} "
+                    "OR current_setting('app.current_user_role', true) = 'admin');"
+                ).format(
+                    sql.Identifier(UPLOAD_SCHEMA),
+                    sql.Identifier(table_name),
+                    sql.Identifier(READONLY_ROLE),
+                    sql.Literal(owner_uuid),
+                )
+                cursor.execute(policy_stmt)
+
+                dataset_id = str(uuid.uuid4())
+                original_filename = Path(upload_file.filename or "dataset.csv").name[:255]
+                cursor.execute(
+                    """
+                    INSERT INTO app_auth.datasets (
+                        dataset_id, owner_user_id, display_name, physical_table_name,
+                        physical_schema, original_filename, row_count, column_count,
+                        dataset_type, status
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'uploaded', 'active');
+                    """,
+                    (
+                        dataset_id,
+                        owner_uuid,
+                        display_name,
+                        table_name,
+                        UPLOAD_SCHEMA,
+                        original_filename,
+                        imported_rows,
+                        len(columns),
+                    ),
+                )
+
         connection.commit()
+        invalidate_schema_cache()
 
         logger.info(
             "Imported CSV dataset into %s.%s (%d rows, %d columns)",
@@ -570,7 +658,7 @@ def ingest_csv_file(upload_file, custom_table_name: str | None = None) -> dict:
             len(columns),
         )
 
-        return {
+        result = {
             "status": "success",
             "schema": UPLOAD_SCHEMA,
             "table_name": table_name,
@@ -580,6 +668,10 @@ def ingest_csv_file(upload_file, custom_table_name: str | None = None) -> dict:
                 for col, pg_type in zip(columns, col_types)
             ],
         }
+        if dataset_id is not None:
+            result["dataset_id"] = dataset_id
+            result["display_name"] = display_name
+        return result
 
     except CSVUploadError:
         if connection:

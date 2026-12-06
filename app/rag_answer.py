@@ -1,14 +1,18 @@
 
 # pyrefly: ignore [missing-import]
 
+import logging
+import time
 from ollama import chat
 from collections import defaultdict
 
 from app.vector_store import search_documents
 
+perf_logger = logging.getLogger("ai_analyst.perf")
+
 
 RELEVANCE_THRESHOLD = 0.30
-TOP_K = 6
+TOP_K = 4
 MAX_DOCUMENTS = 2
 
 # Minimum difference between the best document's score
@@ -16,18 +20,12 @@ MAX_DOCUMENTS = 2
 DOCUMENT_SCORE_MARGIN = 0.08
 
 
-def generate_answer(question, top_k=TOP_K):
+def _prepare_rag_prompt(question, top_k=TOP_K):
+    """Retrieve matching shared policy chunks and build the RAG prompt."""
+    t_ret0 = time.perf_counter()
+    results = search_documents(question, top_k=top_k)
+    ret_ms = (time.perf_counter() - t_ret0) * 1000
 
-    # --------------------------------------------------
-    # Retrieve candidate document chunks
-    # --------------------------------------------------
-
-    results = search_documents(
-        question,
-        top_k=top_k
-    )
-
-    # Filter chunks using similarity threshold
     relevant_results = [
         result
         for result in results
@@ -35,147 +33,99 @@ def generate_answer(question, top_k=TOP_K):
     ]
 
     if not relevant_results:
-        return "I don't have enough information in the provided documents."
-
-    # --------------------------------------------------
-    # Group chunks by document filename
-    # --------------------------------------------------
+        return None, [], ret_ms
 
     grouped_documents = defaultdict(list)
-
     for result in relevant_results:
         grouped_documents[result["filename"]].append(result)
 
-    # --------------------------------------------------
-    # Calculate document-level relevance scores
-    # --------------------------------------------------
-
     document_scores = []
-
     for filename, chunks in grouped_documents.items():
-
-        scores = [
-            chunk["score"]
-            for chunk in chunks
-        ]
-
+        scores = [chunk["score"] for chunk in chunks]
         highest_score = max(scores)
         average_score = sum(scores) / len(scores)
-
-        # Give more importance to the strongest matching chunk,
-        # while also considering the overall document relevance.
-        document_score = (
-            0.70 * highest_score
-            + 0.30 * average_score
-        )
-
+        document_score = 0.70 * highest_score + 0.30 * average_score
         document_scores.append({
             "filename": filename,
             "chunks": chunks,
             "score": document_score,
-            "highest_score": highest_score
+            "highest_score": highest_score,
         })
 
-    # Sort documents by relevance
-    document_scores.sort(
-        key=lambda item: item["score"],
-        reverse=True
-    )
-
-    # --------------------------------------------------
-    # Select relevant documents
-    # --------------------------------------------------
-
+    document_scores.sort(key=lambda item: item["score"], reverse=True)
     best_score = document_scores[0]["score"]
-
     selected_documents = [
         document
         for document in document_scores
-        if (
-            document["score"]
-            >= best_score - DOCUMENT_SCORE_MARGIN
-        )
+        if document["score"] >= best_score - DOCUMENT_SCORE_MARGIN
     ][:MAX_DOCUMENTS]
 
-    # --------------------------------------------------
-    # Collect selected chunks
-    # --------------------------------------------------
-
     selected_chunks = []
-
     for document in selected_documents:
-
-        selected_chunks.extend(
-            document["chunks"]
-        )
-
-    # --------------------------------------------------
-    # Build document context
-    # --------------------------------------------------
+        selected_chunks.extend(document["chunks"])
 
     context = "\n\n".join(
-        [
-            f"Source: {result['filename']}\n"
-            f"Chunk: {result['chunk_id']}\n"
-            f"Content: {result['text']}"
-            for result in selected_chunks
-        ]
+        f"[{result['filename']} #{result['chunk_id']}]\n{result['text']}"
+        for result in selected_chunks
     )
 
-    # --------------------------------------------------
-    # Generate answer using Llama 3.2
-    # --------------------------------------------------
+    prompt = (
+        "Answer ONLY using the document context below. "
+        "Be concise, factual, and do not invent information or combine unrelated policies.\n\n"
+        f"CONTEXT:\n{context}\n\n"
+        f"QUESTION: {question}\n\n"
+        "ANSWER:"
+    )
+    sources = sorted({document["filename"] for document in selected_documents})
+    return prompt, sources, ret_ms
 
-    prompt = f"""
-You are an AI Data Analyst assistant.
 
-Answer the user's question using ONLY the provided document context.
+def generate_answer(question, top_k=TOP_K):
+    prompt, sources, ret_ms = _prepare_rag_prompt(question, top_k=top_k)
+    if prompt is None:
+        return "I don't have enough information in the provided documents."
 
-Rules:
-1. Do not invent facts.
-2. Do not use outside knowledge.
-3. If the context does not contain enough information, say:
-   "I don't have enough information in the provided documents."
-4. Keep the answer clear and concise.
-5. Do not combine unrelated policy information.
-6. Focus only on information that directly answers the user's question.
-
-DOCUMENT CONTEXT:
-{context}
-
-USER QUESTION:
-{question}
-
-Give a clear and concise answer.
-"""
-
+    t_gen0 = time.perf_counter()
     response = chat(
         model="llama3.2:3b",
-        messages=[
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ]
+        messages=[{"role": "user", "content": prompt}],
+        options={"temperature": 0, "num_predict": 180},
+        keep_alive="10m",
+    )
+    gen_ms = (time.perf_counter() - t_gen0) * 1000
+    perf_logger.info(
+        "rag_answer retrieval_ms=%.1f generation_ms=%.1f sources=%d",
+        ret_ms,
+        gen_ms,
+        len(sources),
     )
 
     answer = response["message"]["content"].strip()
-
-    # --------------------------------------------------
-    # Generate source citations
-    # --------------------------------------------------
-
-    sources = sorted({
-        document["filename"]
-        for document in selected_documents
-    })
-
-    citations = "\n\nSources:\n" + "\n".join(
-        f"- {source}"
-        for source in sources
-    )
-
+    citations = "\n\nSources:\n" + "\n".join(f"- {source}" for source in sources)
     return answer + citations
+
+
+def generate_answer_stream(question, top_k=TOP_K):
+    """Stream Ollama RAG answer tokens live, then yield formatted citations."""
+    prompt, sources, _ = _prepare_rag_prompt(question, top_k=top_k)
+    if prompt is None:
+        yield "I don't have enough information in the provided documents."
+        return
+
+    stream = chat(
+        model="llama3.2:3b",
+        messages=[{"role": "user", "content": prompt}],
+        options={"temperature": 0, "num_predict": 180},
+        keep_alive="10m",
+        stream=True,
+    )
+    for chunk in stream:
+        token = (chunk.get("message") or {}).get("content") or ""
+        if token:
+            yield token
+
+    if sources:
+        yield "\n\nSources:\n" + "\n".join(f"- {source}" for source in sources)
 
 
 # --------------------------------------------------

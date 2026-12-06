@@ -1,5 +1,5 @@
-# AI Data Analyst
-### From Natural Language to Actionable Data Insights
+# Datrix
+### AI-Powered Data Analytics Platform — From Natural Language to Actionable Data Insights
 
 An AI-powered analytics platform that transforms natural-language questions into SQL queries, retrieves answers from business documents, and generates dataset-aware dashboards.
 
@@ -13,7 +13,7 @@ An AI-powered analytics platform that transforms natural-language questions into
 
 Traditional data analysis often requires users to understand SQL, database schemas, and multiple reporting tools before they can extract useful insights.
 
-**AI Data Analyst bridges this gap.**
+**Datrix bridges this gap.**
 
 It provides a conversational analytics interface where users can upload datasets, ask questions in plain English, explore automatically generated dashboards, and retrieve information from business documents.
 

@@ -26,10 +26,21 @@ Rules:
 - Do not answer the questions.
 - Do not add explanations.
 - Do not use markdown.
-- Preserve important terms from the original question.
+- Preserve important business terms from the original question.
+- Make both sub-questions completely self-contained.
+- Never use vague references such as "those refunds",
+  "these payments", "that policy", or "the above".
+- Replace vague references with the exact business subject.
+- For refund questions, distinguish payment refunds from product returns.
+- Keep the document question focused on what the policies actually explain.
+- Never introduce dates, time periods, filters, or conditions
+  that the user did not specify.
+- Preserve the exact time scope of the original question.
+- If no date range is mentioned, do not add any date restriction.
+- Do not change the meaning of the original question.
 
 USER QUESTION:
-{question}
+{question} 
 """
 
     response = chat(

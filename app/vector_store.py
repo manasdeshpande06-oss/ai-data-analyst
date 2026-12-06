@@ -1,34 +1,12 @@
+
 from pathlib import Path
 import pickle
 
 import faiss
-import numpy as np
-# Attempt to import SentenceTransformer; fallback to simple numpy embeddings if unavailable
-try:
-    from sentence_transformers import SentenceTransformer
-    _has_sentence_transformers = True
-except ImportError:
-    _has_sentence_transformers = False
-    # Simple fallback: generate deterministic pseudo‑embeddings using a hash of the text
-    def _fallback_encode(texts, convert_to_numpy=True, normalize_embeddings=True):
-        # Create a random but reproducible vector for each text
-        rng = np.random.default_rng(42)
-        vecs = rng.random((len(texts), 384))  # 384 dim matches MiniLM
-        if normalize_embeddings:
-            norms = np.linalg.norm(vecs, axis=1, keepdims=True)
-            vecs = vecs / norms
-        return vecs
-
-# Helper to obtain embeddings using available method
-def get_embeddings(texts, convert_to_numpy=True, normalize_embeddings=True):
-    if _has_sentence_transformers and model is not None:
-        return model.encode(texts, convert_to_numpy=convert_to_numpy,
-                            normalize_embeddings=normalize_embeddings)
-    else:
-        return _fallback_encode(texts, convert_to_numpy=convert_to_numpy,
-                                normalize_embeddings=normalize_embeddings)
+from sentence_transformers import SentenceTransformer
 
 from app.document_loader import create_chunks
+
 
 # --------------------------------------------------
 # Paths
@@ -48,10 +26,26 @@ METADATA_PATH = VECTOR_DB_DIR / "metadata.pkl"
 
 MODEL_NAME = "all-MiniLM-L6-v2"
 
-if _has_sentence_transformers:
-    model = SentenceTransformer(MODEL_NAME)
-else:
-    model = None  # Fallback will use _fallback_encode
+model = SentenceTransformer(MODEL_NAME)
+
+
+def get_embeddings(
+    texts,
+    convert_to_numpy=True,
+    normalize_embeddings=True
+):
+    """
+    Generate semantic embeddings using SentenceTransformer.
+
+    No random fallback is used. If the model fails to load,
+    the actual error is raised instead of generating invalid vectors.
+    """
+
+    return model.encode(
+        texts,
+        convert_to_numpy=convert_to_numpy,
+        normalize_embeddings=normalize_embeddings
+    )
 
 
 # --------------------------------------------------
@@ -65,16 +59,12 @@ def create_vector_store():
     chunks = create_chunks()
 
     if not chunks:
-
         print("No document chunks found.")
-
         return
 
-    print(
-        f"Found {len(chunks)} document chunks."
-    )
+    print(f"Found {len(chunks)} document chunks.")
 
-    # Extract text
+    # Extract text from document chunks
     texts = [
         chunk["text"]
         for chunk in chunks
@@ -82,25 +72,26 @@ def create_vector_store():
 
     print("\nCreating embeddings...")
 
-    embeddings = get_embeddings(texts, convert_to_numpy=True, normalize_embeddings=True)
-
-    print(
-        f"Embedding shape: {embeddings.shape}"
+    embeddings = get_embeddings(
+        texts,
+        convert_to_numpy=True,
+        normalize_embeddings=True
     )
+
+    print(f"Embedding shape: {embeddings.shape}")
 
     # Create FAISS index
     dimension = embeddings.shape[1]
 
-    index = faiss.IndexFlatIP(
-        dimension
-    )
+    index = faiss.IndexFlatIP(dimension)
 
     index.add(
         embeddings.astype("float32")
     )
 
-    # Create directory
+    # Create vector database directory
     VECTOR_DB_DIR.mkdir(
+        parents=True,
         exist_ok=True
     )
 
@@ -110,7 +101,7 @@ def create_vector_store():
         str(INDEX_PATH)
     )
 
-    # Save metadata
+    # Save document metadata
     with open(
         METADATA_PATH,
         "wb"
@@ -125,21 +116,10 @@ def create_vector_store():
     print("VECTOR STORE CREATED")
     print("=" * 70)
 
-    print(
-        f"\nVectors stored: {index.ntotal}"
-    )
-
-    print(
-        f"Vector dimension: {dimension}"
-    )
-
-    print(
-        f"Index: {INDEX_PATH}"
-    )
-
-    print(
-        f"Metadata: {METADATA_PATH}"
-    )
+    print(f"\nVectors stored: {index.ntotal}")
+    print(f"Vector dimension: {dimension}")
+    print(f"Index: {INDEX_PATH}")
+    print(f"Metadata: {METADATA_PATH}")
 
 
 # --------------------------------------------------
@@ -152,39 +132,47 @@ def search_documents(
 ):
 
     if not INDEX_PATH.exists():
-
         raise FileNotFoundError(
             "Vector index not found. "
             "Run create_vector_store() first."
         )
 
-    # Load index
+    if not METADATA_PATH.exists():
+        raise FileNotFoundError(
+            "Vector metadata not found. "
+            "Run create_vector_store() first."
+        )
+
+    # Load FAISS index
     index = faiss.read_index(
         str(INDEX_PATH)
     )
 
-    # Load metadata
+    # Load document metadata
     with open(
         METADATA_PATH,
         "rb"
     ) as file:
 
-        chunks = pickle.load(
-            file
-        )
+        chunks = pickle.load(file)
+
+    if not query.strip():
+        return []
+
+    if top_k <= 0:
+        return []
 
     # Convert question into embedding
-
     query_embedding = get_embeddings(
         [query],
         convert_to_numpy=True,
         normalize_embeddings=True
     ).astype("float32")
 
-    # Search
+    # Search FAISS index
     scores, indices = index.search(
         query_embedding,
-        top_k
+        min(top_k, index.ntotal)
     )
 
     results = []
@@ -201,9 +189,7 @@ def search_documents(
 
         result["score"] = float(score)
 
-        results.append(
-            result
-        )
+        results.append(result)
 
     return results
 
@@ -220,9 +206,7 @@ if __name__ == "__main__":
     print("TESTING VECTOR SEARCH")
     print("=" * 70)
 
-    query = input(
-        "\nEnter a question: "
-    )
+    query = input("\nEnter a question: ")
 
     results = search_documents(
         query,
@@ -233,20 +217,9 @@ if __name__ == "__main__":
 
         print("\n" + "-" * 70)
 
-        print(
-            f"Source: {result['filename']}"
-        )
-
-        print(
-            f"Chunk: {result['chunk_id']}"
-        )
-
-        print(
-            f"Similarity: {result['score']:.4f}"
-        )
+        print(f"Source: {result['filename']}")
+        print(f"Chunk: {result['chunk_id']}")
+        print(f"Similarity: {result['score']:.4f}")
 
         print("\nText:")
-
-        print(
-            result["text"]
-        )
+        print(result["text"])

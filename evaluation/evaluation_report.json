@@ -1,0 +1,21 @@
+{
+    "total": 70,
+    "correct": 70,
+    "incorrect": 0,
+    "accuracy": 100.0,
+    "method_statistics": {
+        "RULE_BASED": {
+            "total": 54,
+            "correct": 54
+        },
+        "LLM": {
+            "total": 14,
+            "correct": 14
+        },
+        "FALLBACK": {
+            "total": 2,
+            "correct": 2
+        }
+    },
+    "failures": []
+}

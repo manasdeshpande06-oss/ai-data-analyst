@@ -1,0 +1,25 @@
+[
+  {"id":51,"question":"Which items are selling fastest?","expected_intent":"DATA"},
+  {"id":52,"question":"Who are our best-performing sellers?","expected_intent":"DATA"},
+  {"id":53,"question":"Show me customers with unusually large purchases.","expected_intent":"DATA"},
+  {"id":54,"question":"Break down earnings by product category.","expected_intent":"DATA"},
+  {"id":55,"question":"Compare the number of orders across sellers.","expected_intent":"DATA"},
+
+  {"id":56,"question":"Can a customer return an item after 45 days?","expected_intent":"DOCUMENT"},
+  {"id":57,"question":"Under what circumstances can a buyer get their money back?","expected_intent":"DOCUMENT"},
+  {"id":58,"question":"How long will it take for my parcel to arrive?","expected_intent":"DOCUMENT"},
+  {"id":59,"question":"What responsibilities does a vendor have?","expected_intent":"DOCUMENT"},
+  {"id":60,"question":"Is a buyer permitted to cancel a payment?","expected_intent":"DOCUMENT"},
+
+  {"id":61,"question":"How many refunds were issued under the return policy?","expected_intent":"HYBRID"},
+  {"id":62,"question":"Which sellers have the most orders, and what obligations do they have?","expected_intent":"HYBRID"},
+  {"id":63,"question":"Calculate total sales and explain when customers can get their money back.","expected_intent":"HYBRID"},
+  {"id":64,"question":"How many shipments are delayed, and what is the delivery policy?","expected_intent":"HYBRID"},
+  {"id":65,"question":"Which products have the most returns, and what are the return conditions?","expected_intent":"HYBRID"},
+
+  {"id":66,"question":"Are there any problems with the business?","expected_intent":"AMBIGUOUS"},
+  {"id":67,"question":"What should I do next?","expected_intent":"AMBIGUOUS"},
+  {"id":68,"question":"Can you explain this to me?","expected_intent":"AMBIGUOUS"},
+  {"id":69,"question":"Is everything going well?","expected_intent":"AMBIGUOUS"},
+  {"id":70,"question":"Tell me about the latest developments.","expected_intent":"AMBIGUOUS"}
+]

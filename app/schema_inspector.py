@@ -1,89 +1,139 @@
+
+import os
 import psycopg2
+from psycopg2 import sql
+from dotenv import load_dotenv
+
+load_dotenv()
+
+SUPPORTED_SCHEMAS = ("public", "uploaded")
 
 DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
     "database": "ai_analyst",
-    "user": "manasdeshpande"
+    "user": "ai_analyst_readonly",
+    "password": os.getenv("DB_PASSWORD")
 }
 
+
 def get_connection():
-    return psycopg2.connect(**DB_CONFIG)
+
+    if not DB_CONFIG["password"]:
+        raise RuntimeError(
+            "DB_PASSWORD is not set. Check your .env file."
+        )
+
+    connection = psycopg2.connect(**DB_CONFIG)
+
+    # Enforce read-only database access
+    connection.set_session(readonly=True)
+
+    return connection
+
+
+def get_tables_with_schemas(cursor):
+    cursor.execute("""
+        SELECT table_schema, table_name
+        FROM information_schema.tables
+        WHERE table_schema IN ('public', 'uploaded')
+        AND table_type = 'BASE TABLE'
+        ORDER BY
+            CASE WHEN table_schema = 'public' THEN 0 ELSE 1 END,
+            table_name;
+    """)
+
+    return cursor.fetchall()
 
 
 def get_tables(cursor):
-    cursor.execute("""
-        SELECT table_name
-        FROM information_schema.tables
-        WHERE table_schema = 'public'
-        AND table_type = 'BASE TABLE'
-        ORDER BY table_name;
-    """)
-
-    return [row[0] for row in cursor.fetchall()]
+    return [table_name for _, table_name in get_tables_with_schemas(cursor)]
 
 
-def get_columns(cursor, table_name):
+def get_columns(cursor, table_name, table_schema="public"):
     cursor.execute("""
         SELECT
             column_name,
             data_type,
             is_nullable
         FROM information_schema.columns
-        WHERE table_schema = 'public'
+        WHERE table_schema = %s
         AND table_name = %s
         ORDER BY ordinal_position;
-    """, (table_name,))
+    """, (table_schema, table_name))
 
     return cursor.fetchall()
 
 
-def get_primary_keys(cursor, table_name):
+def get_primary_keys(cursor, table_name, table_schema="public"):
     cursor.execute("""
-        SELECT column_name
-        FROM information_schema.key_column_usage
-        WHERE table_schema = 'public'
-        AND table_name = %s
-        AND constraint_name IN (
-            SELECT constraint_name
-            FROM information_schema.table_constraints
-            WHERE table_schema = 'public'
-            AND table_name = %s
-            AND constraint_type = 'PRIMARY KEY'
-        )
-        ORDER BY ordinal_position;
-    """, (table_name, table_name))
+        SELECT a.attname
+        FROM pg_index i
+        JOIN pg_class c
+            ON c.oid = i.indrelid
+        JOIN pg_namespace n
+            ON n.oid = c.relnamespace
+        JOIN pg_attribute a
+            ON a.attrelid = i.indrelid
+            AND a.attnum = ANY(i.indkey)
+        WHERE n.nspname = %s
+        AND c.relname = %s
+        AND i.indisprimary
+        ORDER BY array_position(i.indkey, a.attnum);
+    """, (table_schema, table_name))
 
     return [row[0] for row in cursor.fetchall()]
 
 
-def get_foreign_keys(cursor, table_name):
+def get_foreign_keys(cursor, table_name, table_schema="public"):
     cursor.execute("""
         SELECT
-            kcu.column_name,
-            ccu.table_name AS foreign_table,
-            ccu.column_name AS foreign_column
-        FROM information_schema.key_column_usage AS kcu
+            child_column.attname AS column_name,
+            parent_table.relname AS foreign_table,
+            parent_column.attname AS foreign_column
 
-        JOIN information_schema.constraint_column_usage AS ccu
-            ON kcu.constraint_name = ccu.constraint_name
-            AND kcu.table_schema = ccu.table_schema
+        FROM pg_constraint constraint_info
 
-        JOIN information_schema.table_constraints AS tc
-            ON kcu.constraint_name = tc.constraint_name
-            AND kcu.table_schema = tc.table_schema
+        JOIN pg_class child_table
+            ON child_table.oid = constraint_info.conrelid
 
-        WHERE tc.constraint_type = 'FOREIGN KEY'
-        AND kcu.table_schema = 'public'
-        AND kcu.table_name = %s;
-    """, (table_name,))
+        JOIN pg_namespace child_ns
+            ON child_ns.oid = child_table.relnamespace
+
+        JOIN pg_class parent_table
+            ON parent_table.oid = constraint_info.confrelid
+
+        JOIN LATERAL unnest(constraint_info.conkey)
+            WITH ORDINALITY AS child_key(attnum, position)
+            ON TRUE
+
+        JOIN LATERAL unnest(constraint_info.confkey)
+            WITH ORDINALITY AS parent_key(attnum, position)
+            ON parent_key.position = child_key.position
+
+        JOIN pg_attribute child_column
+            ON child_column.attrelid = child_table.oid
+            AND child_column.attnum = child_key.attnum
+
+        JOIN pg_attribute parent_column
+            ON parent_column.attrelid = parent_table.oid
+            AND parent_column.attnum = parent_key.attnum
+
+        WHERE constraint_info.contype = 'f'
+        AND child_ns.nspname = %s
+        AND child_table.relname = %s
+
+        ORDER BY constraint_info.conname;
+    """, (table_schema, table_name))
 
     return cursor.fetchall()
 
 
-def get_row_count(cursor, table_name):
+def get_row_count(cursor, table_name, table_schema="public"):
     cursor.execute(
-        f'SELECT COUNT(*) FROM "{table_name}";'
+        sql.SQL("SELECT COUNT(*) FROM {};").format(
+            sql.Identifier(table_schema, table_name)
+        )
     )
 
     return cursor.fetchone()[0]
@@ -96,16 +146,17 @@ def inspect_database():
 
     schema = {}
 
-    tables = get_tables(cursor)
+    tables = get_tables_with_schemas(cursor)
 
-    for table in tables:
+    for table_schema, table in tables:
 
-        columns = get_columns(cursor, table)
-        primary_keys = get_primary_keys(cursor, table)
-        foreign_keys = get_foreign_keys(cursor, table)
-        row_count = get_row_count(cursor, table)
+        columns = get_columns(cursor, table, table_schema=table_schema)
+        primary_keys = get_primary_keys(cursor, table, table_schema=table_schema)
+        foreign_keys = get_foreign_keys(cursor, table, table_schema=table_schema)
+        row_count = get_row_count(cursor, table, table_schema=table_schema)
 
         schema[table] = {
+            "schema": table_schema,
             "columns": [
                 {
                     "name": column_name,

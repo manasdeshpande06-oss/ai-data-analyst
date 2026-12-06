@@ -1,42 +1,58 @@
+
+import os
+
 import psycopg2
+from dotenv import load_dotenv
 
 
+# Load environment variables
+load_dotenv()
+
+# Database configuration
 DB_CONFIG = {
     "host": "localhost",
     "port": 5432,
     "database": "ai_analyst",
-    "user": "manasdeshpande"
+    "user": "ai_analyst_readonly",
+    "password": os.getenv("DB_PASSWORD"),
 }
+
+if not DB_CONFIG["password"]:
+    raise RuntimeError(
+        "DB_PASSWORD is not set. Check your .env file."
+    )
+
 
 def execute_sql(sql):
     """
-    Execute a validated read-only SQL query
-    and return column names + rows.
+    Execute SQL after validation.
+    Uses a read-only PostgreSQL transaction.
     """
 
     connection = None
 
     try:
-        connection = psycopg2.connect(
-            **DB_CONFIG
-        )
+        connection = psycopg2.connect(**DB_CONFIG)
 
-        # Open a cursor
-        cursor = connection.cursor()
+        # Enforce read-only transaction
+        connection.set_session(readonly=True)
 
-        # Execute query
-        cursor.execute(sql)
+        with connection.cursor() as cursor:
 
-        # Get column names
-        columns = [
-            description[0]
-            for description in cursor.description
-        ]
+            cursor.execute("SET LOCAL search_path TO public, uploaded")
 
-        # Get rows
-        rows = cursor.fetchall()
+            # Limit query execution time to 10 seconds
+            cursor.execute("SET LOCAL statement_timeout = '10s'")
 
-        cursor.close()
+            cursor.execute(sql)
+
+            columns = [
+                description[0]
+                for description in cursor.description
+            ]
+
+            # Limit returned rows
+            rows = cursor.fetchmany(1000)
 
         return {
             "columns": columns,
@@ -81,3 +97,34 @@ if __name__ == "__main__":
 
         for row in result["rows"]:
             print(row)
+
+
+def validate_sql_against_database(sql):
+    """
+    Validate table and column references using PostgreSQL EXPLAIN.
+    Does not execute the SELECT query.
+    """
+
+    connection = None
+
+    try:
+        connection = psycopg2.connect(**DB_CONFIG)
+        connection.set_session(readonly=True)
+
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL search_path TO public, uploaded")
+            cursor.execute("SET LOCAL statement_timeout = '10s'")
+
+            # EXPLAIN without ANALYZE plans the query; it does not run it.
+            cursor.execute("EXPLAIN " + sql)
+
+            cursor.fetchall()
+
+        return True, "SQL passed database schema validation."
+
+    except Exception as e:
+        return False, f"Database validation failed: {e}"
+
+    finally:
+        if connection:
+            connection.close()

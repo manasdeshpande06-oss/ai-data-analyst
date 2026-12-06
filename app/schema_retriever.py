@@ -1,3 +1,5 @@
+import re
+from collections import Counter
 from app.schema_inspector import inspect_database
 
 
@@ -37,35 +39,223 @@ TABLE_KEYWORDS = {
     ]
 }
 
+GENERIC_QUERY_WORDS = {
+    "total", "sum", "average", "avg", "count", "number", "many", "much",
+    "most", "least", "highest", "lowest", "top", "bottom", "show", "list",
+    "give", "find", "what", "which", "how", "each", "per", "by", "from",
+    "the", "and", "or", "for", "with", "in", "on", "of", "all", "are",
+    "is", "was", "were", "have", "has", "generated", "placed", "paid",
+    "data", "dataset", "table", "file", "csv", "uploaded", "record", "records",
+    "monthly", "daily", "weekly", "yearly", "quarterly", "annual",
+}
 
-def calculate_relevance(question, table_name, schema):
 
-    question = question.lower()
+def is_uploaded_table(table_name, schema_info=None):
+    return (
+        table_name.startswith("uploaded_")
+        or (schema_info or {}).get("schema") == "uploaded"
+    )
+
+
+def _strip_upload_prefix(table_name):
+    if table_name.startswith("uploaded_"):
+        return table_name[len("uploaded_"):]
+    return table_name
+
+
+def _singularize(word):
+    if len(word) <= 3:
+        return word
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith("ses") and len(word) > 4:
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def _has_word_match(question, term):
+    if not term:
+        return False
+    if re.search(r"\b" + re.escape(term) + r"\b", question):
+        return True
+    singular = _singularize(term)
+    if singular != term and re.search(r"\b" + re.escape(singular) + r"\b", question):
+        return True
+    if not term.endswith("s"):
+        if re.search(r"\b" + re.escape(term + "s") + r"\b", question):
+            return True
+        if term.endswith("y") and len(term) > 3:
+            if re.search(r"\b" + re.escape(term[:-1] + "ies") + r"\b", question):
+                return True
+    return False
+
+
+def _uploaded_table_tokens(table_name):
+    display_name = _strip_upload_prefix(table_name).lower()
+    return [
+        w for w in display_name.replace("_", " ").split()
+        if len(w) >= 2 and w not in GENERIC_QUERY_WORDS
+    ]
+
+
+def _uploaded_terms(table_name, table_info):
+    terms = set()
+    for w in _uploaded_table_tokens(table_name):
+        terms.add(w)
+        terms.add(_singularize(w))
+    for col in table_info.get("columns", []):
+        col_name = col["name"].lower()
+        terms.add(col_name)
+        terms.add(_singularize(col_name))
+        for part in col_name.replace("_", " ").split():
+            if len(part) >= 3 and part not in GENERIC_QUERY_WORDS:
+                terms.add(part)
+                terms.add(_singularize(part))
+    return terms
+
+
+def _compute_uploaded_token_frequencies(schema):
+    table_token_freq = Counter()
+    col_token_freq = Counter()
+
+    for table_name, info in schema.items():
+        if not is_uploaded_table(table_name, info):
+            continue
+
+        seen_t = {_singularize(w) for w in _uploaded_table_tokens(table_name)}
+        for w in seen_t:
+            table_token_freq[w] += 1
+
+        seen_c = set()
+        for col in info.get("columns", []):
+            col_name = col["name"].lower()
+            seen_c.add(_singularize(col_name))
+            for part in col_name.replace("_", " ").split():
+                if len(part) >= 3 and part not in GENERIC_QUERY_WORDS:
+                    seen_c.add(_singularize(part))
+        for w in seen_c:
+            col_token_freq[w] += 1
+
+    return table_token_freq, col_token_freq
+
+
+def _score_uploaded_table(question_lower, table_name, table_info, table_token_freq, col_token_freq):
+    display_name = _strip_upload_prefix(table_name).lower()
+    readable_table = display_name.replace("_", " ")
+    table_words = _uploaded_table_tokens(table_name)
+
+    table_match_score = 0
+    column_match_score = 0
+    matched_unique_tokens = 0
+    matched_col_tokens = set()
+
+    if readable_table and _has_word_match(question_lower, readable_table):
+        table_match_score += 8
+    elif _has_word_match(question_lower, table_name.lower()):
+        table_match_score += 8
+
+    for word in table_words:
+        if _has_word_match(question_lower, word):
+            freq = table_token_freq.get(_singularize(word), 1)
+            if freq == 1:
+                table_match_score += 6
+                matched_unique_tokens += 1
+            else:
+                table_match_score += 2
+
+    for column in table_info.get("columns", []):
+        column_name = column["name"].lower()
+        readable_col = column_name.replace("_", " ")
+        col_freq = col_token_freq.get(_singularize(column_name), 1)
+
+        if _has_word_match(question_lower, column_name) or (
+            readable_col != column_name and _has_word_match(question_lower, readable_col)
+        ):
+            column_match_score += 6 if col_freq == 1 else 4
+            if col_freq == 1:
+                matched_unique_tokens += 1
+            matched_col_tokens.add(_singularize(column_name))
+        else:
+            tokens = [
+                t for t in readable_col.split()
+                if len(t) >= 3 and t not in GENERIC_QUERY_WORDS
+            ]
+            for token in tokens:
+                stem = _singularize(token)
+                if stem in matched_col_tokens:
+                    continue
+                if _has_word_match(question_lower, token):
+                    tok_freq = col_token_freq.get(stem, 1)
+                    column_match_score += 4 if tok_freq == 1 else 2
+                    if tok_freq == 1:
+                        matched_unique_tokens += 1
+                    matched_col_tokens.add(stem)
+                    break
+
+    total = table_match_score + column_match_score
+    if total > 0 and (_has_word_match(question_lower, "uploaded") or _has_word_match(question_lower, "csv")):
+        total += 2
+
+    return {
+        "total": total,
+        "table_match": table_match_score,
+        "column_match": column_match_score,
+        "unique_matches": matched_unique_tokens,
+    }
+
+
+def _ecommerce_table_name_matched(question, table_name):
+    table_words = [
+        w for w in table_name.lower().replace("_", " ").split()
+        if w not in GENERIC_QUERY_WORDS
+    ]
+    return any(_has_word_match(question, word) for word in table_words)
+
+
+def calculate_relevance(question, table_name, schema, _freq_cache=None):
+
+    question_lower = question.lower()
+    table_info = schema[table_name]
+
+    if is_uploaded_table(table_name, table_info):
+        if _freq_cache is None:
+            _freq_cache = _compute_uploaded_token_frequencies(schema)
+        table_token_freq, col_token_freq = _freq_cache
+        return _score_uploaded_table(
+            question_lower,
+            table_name,
+            table_info,
+            table_token_freq,
+            col_token_freq,
+        )["total"]
+
     score = 0
 
-    # Match table name
+    # Existing e-commerce scoring (preserved for public schema)
     table_words = table_name.lower().replace("_", " ").split()
 
     for word in table_words:
-        if word in question:
+        if word in question_lower:
             score += 3
 
     # Match keywords
     for keyword in TABLE_KEYWORDS.get(table_name, []):
 
-        if keyword in question:
+        if keyword in question_lower:
             score += 2
 
     # Match column names
-    for column in schema[table_name]["columns"]:
+    for column in table_info["columns"]:
 
         column_name = column["name"].lower()
         readable_name = column_name.replace("_", " ")
 
-        if column_name in question:
+        if column_name in question_lower:
             score += 1
 
-        if readable_name in question:
+        if readable_name in question_lower:
             score += 1
 
     return score
@@ -99,40 +289,129 @@ def get_related_tables(table_name, schema):
     return related
 
 
-def retrieve_relevant_tables(question, top_k=3):
-
+def select_tables_with_ambiguity_check(question, top_k=3):
+    """
+    Dynamically select the most relevant tables for a question across both
+    `uploaded` and `public` schemas, and flag ambiguity when multiple
+    uploaded datasets tie equally without a clear table/column distinction.
+    """
     schema = inspect_database()
+    question_lower = question.lower()
+    freq_cache = _compute_uploaded_token_frequencies(schema)
 
-    scores = []
+    uploaded_details = []
+    ecom_scores = []
 
-    # Calculate relevance for every table
-    for table_name in schema:
+    for table_name, table_info in schema.items():
+        if is_uploaded_table(table_name, table_info):
+            details = _score_uploaded_table(
+                question_lower,
+                table_name,
+                table_info,
+                freq_cache[0],
+                freq_cache[1],
+            )
+            if details["total"] > 0:
+                uploaded_details.append((table_name, details))
+        else:
+            score = calculate_relevance(question, table_name, schema, _freq_cache=freq_cache)
+            if score > 0:
+                ecom_scores.append((table_name, score))
 
-        score = calculate_relevance(
-            question,
-            table_name,
-            schema
+    uploaded_details.sort(key=lambda x: x[1]["total"], reverse=True)
+    ecom_scores.sort(key=lambda x: x[1], reverse=True)
+
+    # Check if an e-commerce table was specifically named and is NOT covered
+    # by a matching uploaded table.
+    selected_group = None
+    ambiguous_candidates = []
+
+    if uploaded_details:
+        top_uploaded_name, top_uploaded_info = uploaded_details[0]
+        top_uploaded_score = top_uploaded_info["total"]
+
+        # Check for ambiguity among uploaded datasets (equal top score,
+        # neither matched uniquely by table name).
+        tied_uploaded = [
+            (name, info) for name, info in uploaded_details
+            if info["total"] == top_uploaded_score
+        ]
+        if len(tied_uploaded) > 1 and all(info["table_match"] == 0 for _, info in tied_uploaded):
+            ambiguous_candidates = [name for name, _ in tied_uploaded]
+            return {
+                "tables": {name: schema[name] for name in ambiguous_candidates},
+                "ambiguous": True,
+                "candidate_tables": ambiguous_candidates,
+                "message": (
+                    "Your question matches multiple uploaded datasets "
+                    f"({', '.join(ambiguous_candidates)}). "
+                    "Please specify which dataset you would like to query."
+                ),
+            }
+
+        # Check whether an e-commerce-only table (not present in uploaded schemas)
+        # is explicitly requested (e.g., "orders", "returns", "shipments").
+        all_uploaded_terms = set()
+        for t_name, _ in uploaded_details:
+            all_uploaded_terms.update(_uploaded_terms(t_name, schema[t_name]))
+
+        top_display = _strip_upload_prefix(top_uploaded_name).lower().replace("_", " ")
+        explicit_upload_ref = (
+            (top_display and _has_word_match(question_lower, top_display))
+            or _has_word_match(question_lower, top_uploaded_name.lower())
+            or _has_word_match(question_lower, "uploaded")
+            or _has_word_match(question_lower, "csv")
         )
 
-        scores.append(
-            (table_name, score)
+        # Count distinct e-commerce tables matched by their actual table name
+        # whose concept is NOT covered by the matching uploaded dataset(s).
+        uncovered_ecom_named = any(
+            _ecommerce_table_name_matched(question_lower, t)
+            and not any(
+                _singularize(w) in all_uploaded_terms
+                for w in t.lower().replace("_", " ").split()
+                if w not in GENERIC_QUERY_WORDS
+            )
+            for t, _ in ecom_scores
         )
 
-    # Highest score first
-    scores.sort(
-        key=lambda x: x[1],
-        reverse=True
-    )
+        # If an e-commerce entity (e.g. "orders", "returns", "products") was
+        # explicitly named and NO uploaded table covers that entity in its table
+        # name or columns (and the user did not explicitly name the uploaded table),
+        # preserve the e-commerce tables.
+        top_ecom_score = ecom_scores[0][1] if ecom_scores else 0
 
-    # Select strongest matches
+        if uncovered_ecom_named and not explicit_upload_ref:
+            selected_group = ecom_scores
+        elif uncovered_ecom_named and top_ecom_score > top_uploaded_score:
+            selected_group = ecom_scores
+        elif top_uploaded_info["column_match"] > 0 or top_uploaded_info["table_match"] > 0:
+            # Uploaded CSV tables have no FKs to each other; keep only the top
+            # uploaded winner unless a runner-up matches an additional distinct term
+            # or explicitly has a table_match.
+            top_terms = _uploaded_terms(top_uploaded_name, schema[top_uploaded_name])
+            filtered_uploaded = [(top_uploaded_name, top_uploaded_score)]
+            for name, info in uploaded_details[1:]:
+                if info["table_match"] > 0 and info["total"] >= top_uploaded_score - 2:
+                    filtered_uploaded.append((name, info["total"]))
+                elif info["total"] >= top_uploaded_score and not (
+                    _uploaded_terms(name, schema[name]) <= top_terms
+                ):
+                    filtered_uploaded.append((name, info["total"]))
+            selected_group = filtered_uploaded
+        else:
+            selected_group = ecom_scores if top_ecom_score >= top_uploaded_score else [
+                (name, info["total"]) for name, info in uploaded_details
+            ]
+    else:
+        selected_group = ecom_scores
+
     selected_tables = [
         table
-        for table, score in scores
-        if score > 0
+        for table, _ in selected_group
     ][:top_k]
 
-    # Add related tables only when
-    # they also have some relevance
+    # Add related FK tables only when they also have some relevance
     for table in list(selected_tables):
 
         related_tables = get_related_tables(
@@ -145,7 +424,8 @@ def retrieve_relevant_tables(question, top_k=3):
             related_score = calculate_relevance(
                 question,
                 related,
-                schema
+                schema,
+                _freq_cache=freq_cache,
             )
 
             if related_score > 0:
@@ -159,9 +439,18 @@ def retrieve_relevant_tables(question, top_k=3):
     )
 
     return {
-        table: schema[table]
-        for table in selected_tables
+        "tables": {
+            table: schema[table]
+            for table in selected_tables
+        },
+        "ambiguous": False,
+        "candidate_tables": [],
+        "message": None,
     }
+
+
+def retrieve_relevant_tables(question, top_k=3):
+    return select_tables_with_ambiguity_check(question, top_k=top_k)["tables"]
 
 
 def format_schema_for_llm(schema):

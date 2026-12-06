@@ -1,0 +1,348 @@
+[
+    {
+        "id": 1,
+        "question": "What is the total revenue from product sales?",
+        "columns": [
+            "total_revenue"
+        ],
+        "expected_rows": [
+            [
+                145101258.31
+            ]
+        ]
+    },
+    {
+        "id": 2,
+        "question": "How many orders are there?",
+        "columns": [
+            "total_orders"
+        ],
+        "expected_rows": [
+            [
+                1000
+            ]
+        ]
+    },
+    {
+        "id": 3,
+        "question": "What is the average order value?",
+        "columns": [
+            "average_order_value"
+        ],
+        "expected_rows": [
+            [
+                145101.25831
+            ]
+        ]
+    },
+    {
+        "id": 4,
+        "question": "Show the top 5 products by revenue.",
+        "columns": [
+            "product_name",
+            "revenue"
+        ],
+        "expected_rows": [
+            [
+                "Eco Inventore Animi",
+                3321608.31
+            ],
+            [
+                "Classic Nisi Reiciendis",
+                2744761.08
+            ],
+            [
+                "Advanced Sunt Perferendis",
+                2691336.3
+            ],
+            [
+                "Eco Neque Incidunt",
+                2688956.16
+            ],
+            [
+                "Ultra Non Perspiciatis",
+                2653397.19
+            ]
+        ]
+    },
+    {
+        "id": 5,
+        "question": "How many orders are there for each order status?",
+        "columns": [
+            "status",
+            "order_count"
+        ],
+        "expected_rows": [
+            [
+                "Delivered",
+                482
+            ],
+            [
+                "Cancelled",
+                175
+            ],
+            [
+                "Processing",
+                172
+            ],
+            [
+                "Shipped",
+                171
+            ]
+        ]
+    },
+    {
+        "id": 6,
+        "question": "Which 5 products have the highest number of returns?",
+        "columns": [
+            "product_name",
+            "return_count"
+        ],
+        "expected_rows": [
+            [
+                "Pro Natus Nemo",
+                6
+            ],
+            [
+                "Essential Earum Neque",
+                6
+            ],
+            [
+                "Premium Quaerat Consequatur",
+                5
+            ],
+            [
+                "Ultra Quasi Vero",
+                5
+            ],
+            [
+                "Pro Doloremque Accusamus",
+                5
+            ]
+        ]
+    },
+    {
+        "id": 7,
+        "question": "How much refund amount was issued for each return reason?",
+        "columns": [
+            "reason",
+            "total_refund"
+        ],
+        "expected_rows": [
+            [
+                "Late Delivery",
+                1785044.76
+            ],
+            [
+                "Size Issue",
+                1663280.1
+            ],
+            [
+                "Poor Quality",
+                1268766.29
+            ],
+            [
+                "Changed Mind",
+                1164518.04
+            ],
+            [
+                "Damaged",
+                1083258.79
+            ],
+            [
+                "Wrong Product",
+                914716.49
+            ]
+        ]
+    },
+    {
+        "id": 8,
+        "question": "How many customers are registered in each state?",
+        "columns": [
+            "state",
+            "customer_count"
+        ],
+        "expected_rows": [
+            [
+                "Karnataka",
+                13
+            ],
+            [
+                "Odisha",
+                12
+            ],
+            [
+                "Uttar Pradesh",
+                10
+            ],
+            [
+                "Madhya Pradesh",
+                10
+            ],
+            [
+                "Tamil Nadu",
+                10
+            ],
+            [
+                "Maharashtra",
+                9
+            ],
+            [
+                "Andhra Pradesh",
+                9
+            ],
+            [
+                "Nagaland",
+                9
+            ],
+            [
+                "Rajasthan",
+                9
+            ],
+            [
+                "Arunachal Pradesh",
+                8
+            ],
+            [
+                "Bihar",
+                8
+            ],
+            [
+                "Punjab",
+                8
+            ],
+            [
+                "Assam",
+                8
+            ],
+            [
+                "Mizoram",
+                8
+            ],
+            [
+                "Haryana",
+                7
+            ],
+            [
+                "Meghalaya",
+                7
+            ],
+            [
+                "Gujarat",
+                7
+            ],
+            [
+                "Himachal Pradesh",
+                7
+            ],
+            [
+                "Kerala",
+                6
+            ],
+            [
+                "West Bengal",
+                5
+            ],
+            [
+                "Jharkhand",
+                5
+            ],
+            [
+                "Manipur",
+                5
+            ],
+            [
+                "Sikkim",
+                5
+            ],
+            [
+                "Telangana",
+                5
+            ],
+            [
+                "Goa",
+                4
+            ],
+            [
+                "Chhattisgarh",
+                3
+            ],
+            [
+                "Tripura",
+                2
+            ],
+            [
+                "Uttarakhand",
+                1
+            ]
+        ]
+    },
+    {
+        "id": 9,
+        "question": "What is the total revenue generated in each product category?",
+        "columns": [
+            "category_name",
+            "revenue"
+        ],
+        "expected_rows": [
+            [
+                "Books",
+                25125423.63
+            ],
+            [
+                "Groceries",
+                22111839.06
+            ],
+            [
+                "Toys",
+                19971308.0
+            ],
+            [
+                "Automotive",
+                18716800.89
+            ],
+            [
+                "Beauty",
+                13457477.45
+            ],
+            [
+                "Home Appliances",
+                11917450.62
+            ],
+            [
+                "Clothing",
+                9965036.25
+            ],
+            [
+                "Furniture",
+                9818116.39
+            ],
+            [
+                "Electronics",
+                7156305.27
+            ],
+            [
+                "Sports",
+                6861500.75
+            ]
+        ]
+    },
+    {
+        "id": 10,
+        "question": "How many payments are there for each payment status?",
+        "columns": [
+            "payment_status",
+            "payment_count"
+        ],
+        "expected_rows": [
+            [
+                "Completed",
+                959
+            ],
+            [
+                "Failed",
+                41
+            ]
+        ]
+    }
+]

@@ -1,0 +1,103 @@
+
+[
+  {
+    "id": 1,
+    "question": "How many customers are in the database?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 2,
+    "question": "What is the return policy?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 3,
+    "question": "How many orders were returned, and what is the return policy?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 4,
+    "question": "Tell me something interesting",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 5,
+    "question": "What is the total revenue?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 6,
+    "question": "What are the shipping rules?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 7,
+    "question": "Which products have the highest ratings?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 8,
+    "question": "How do I request a refund?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 9,
+    "question": "What are our total sales, and what is the payment policy?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 10,
+    "question": "Hello, how are you?",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 11,
+    "question": "Show the top five products by revenue",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 12,
+    "question": "What is the seller policy?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 13,
+    "question": "How many payments were successful?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 14,
+    "question": "What products are eligible for returns?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 15,
+    "question": "How many customers do we have, and what is the shipping policy?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 16,
+    "question": "Give me a poem about the ocean",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 17,
+    "question": "What is the average order value?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 18,
+    "question": "How are refunds processed?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 19,
+    "question": "What is our total order count and return window?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 20,
+    "question": "Can you help me?",
+    "expected_intent": "AMBIGUOUS"
+  }
+]

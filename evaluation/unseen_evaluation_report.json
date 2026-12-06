@@ -1,0 +1,17 @@
+{
+    "total": 40,
+    "correct": 40,
+    "incorrect": 0,
+    "accuracy": 100.0,
+    "failures": [],
+    "method_statistics": {
+        "RULE_BASED": {
+            "total": 24,
+            "correct": 24
+        },
+        "LLM": {
+            "total": 16,
+            "correct": 16
+        }
+    }
+}

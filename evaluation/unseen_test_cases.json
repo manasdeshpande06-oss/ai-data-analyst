@@ -1,0 +1,203 @@
+
+[
+  {
+    "id": 101,
+    "question": "Which weekday has the highest average basket size?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 102,
+    "question": "Rank product categories by units shipped.",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 103,
+    "question": "Identify customers who made repeat purchases.",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 104,
+    "question": "How does revenue vary between weekdays and weekends?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 105,
+    "question": "What is the median number of items per transaction?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 106,
+    "question": "Which warehouse fulfills the greatest number of orders?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 107,
+    "question": "List products with zero recorded sales.",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 108,
+    "question": "Which seller has the shortest average dispatch delay?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 109,
+    "question": "Show the distribution of order values across customers.",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 110,
+    "question": "Which month had the largest number of new customers?",
+    "expected_intent": "DATA"
+  },
+  {
+    "id": 111,
+    "question": "What conditions must be met before a buyer qualifies for reimbursement?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 112,
+    "question": "How are damaged goods handled under our policies?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 113,
+    "question": "Are sellers required to provide tracking details?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 114,
+    "question": "What happens if a shipment misses its promised delivery date?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 115,
+    "question": "Can promotional discounts be combined?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 116,
+    "question": "What steps must a merchant follow when responding to complaints?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 117,
+    "question": "Is cash on delivery eligible for cancellation?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 118,
+    "question": "What proof is needed to claim a defective item?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 119,
+    "question": "Who bears responsibility for lost parcels?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 120,
+    "question": "When does a refund become final?",
+    "expected_intent": "DOCUMENT"
+  },
+  {
+    "id": 121,
+    "question": "How many delayed shipments occurred, and what are the delivery policy rules?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 122,
+    "question": "Count cancelled transactions and explain the cancellation rules.",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 123,
+    "question": "Which sellers have the highest return volume, and what are their obligations?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 124,
+    "question": "How many discount redemptions occurred, and what restrictions does the discount policy impose?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 125,
+    "question": "Which products were returned most often, and what does the return policy say?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 126,
+    "question": "Compare refund counts by seller with the refund policy.",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 127,
+    "question": "How many payment disputes were raised, and how should they be handled under policy?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 128,
+    "question": "How many complaints were resolved, and what is the escalation procedure?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 129,
+    "question": "How many orders qualified for expedited shipping under the shipping policy?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 130,
+    "question": "What percentage of deliveries were late, and what does the delivery policy say?",
+    "expected_intent": "HYBRID"
+  },
+  {
+    "id": 131,
+    "question": "Can you brainstorm a birthday message?",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 132,
+    "question": "What is a good way to organize my desk?",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 133,
+    "question": "Explain how photosynthesis works.",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 134,
+    "question": "Give me a fun fact about space.",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 135,
+    "question": "Can you translate this sentence into French?",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 136,
+    "question": "What should I cook tonight?",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 137,
+    "question": "Help me write a thank-you note.",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 138,
+    "question": "What are the latest technology trends?",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 139,
+    "question": "Tell me a joke.",
+    "expected_intent": "AMBIGUOUS"
+  },
+  {
+    "id": 140,
+    "question": "What is the best way to learn guitar?",
+    "expected_intent": "AMBIGUOUS"
+  }
+]

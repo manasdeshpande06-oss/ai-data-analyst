@@ -1,50 +1,65 @@
 # Datrix
-### AI-Powered Data Analytics Platform — From Natural Language to Actionable Data Insights
 
-An AI-powered analytics platform that transforms natural-language questions into SQL queries, retrieves answers from business documents, and generates dataset-aware dashboards.
+### AI-Powered Data Analytics Platform | Natural Language to Actionable Insights
 
-**AI | LLMs | Text-to-SQL | RAG | PostgreSQL | FastAPI | Next.js**
+Datrix is an AI-powered data analytics platform that enables users to explore structured datasets and business documents through natural-language conversations.
 
-[GitHub Repository](https://github.com/manasdeshpande06-oss/ai-data-analyst)
+It combines **Large Language Models (LLMs), Text-to-SQL, Retrieval-Augmented Generation (RAG), semantic search, and interactive analytics** to make data analysis more accessible without requiring users to write SQL manually.
+
+Users can upload CSV datasets, ask analytical questions, retrieve information from business documents, and explore dataset-aware dashboards through a unified interface.
+
+**Tech Stack:** Python · FastAPI · PostgreSQL · Llama 3.2 · Ollama · FAISS · Sentence Transformers · Next.js · React · TypeScript
+
+https://datrix-alpha.vercel.app
 
 ---
 
-## Project Overview
+## 1. Project Overview
 
-Traditional data analysis often requires users to understand SQL, database schemas, and multiple reporting tools before they can extract useful insights.
+Traditional data analysis often requires knowledge of SQL, database schemas, and separate reporting tools.
 
-**Datrix bridges this gap.**
+Datrix addresses this problem through a conversational analytics workflow.
 
-It provides a conversational analytics interface where users can upload datasets, ask questions in plain English, explore automatically generated dashboards, and retrieve information from business documents.
+Instead of manually writing database queries or searching through business documents, users can ask questions in natural language. The application identifies the type of question, retrieves the relevant context, and executes the appropriate analytical workflow.
 
-The platform combines **Large Language Models (LLMs), Retrieval-Augmented Generation (RAG), semantic search, and dynamic SQL generation** into a unified analytics workflow.
+The platform supports three primary information-processing capabilities:
 
-Rather than relying on a fixed dataset or predefined queries, the system can discover uploaded database tables and adapt its analysis to the selected dataset.
+- **Structured data analysis:** Natural-language questions converted into SQL queries.
+- **Document intelligence:** Semantic retrieval and question answering over business documents.
+- **Hybrid analysis:** Combines structured data and document context to answer questions requiring both sources.
 
-## Key Capabilities
+The application also supports uploaded datasets, user-specific dataset management, and interactive analytical dashboards.
 
-### 1. Natural Language to SQL
-- Converts user questions into SQL queries using Llama 3.2.
-- Retrieves relevant database schema information before query generation.
-- Validates generated SQL and database references before execution.
-- Executes queries against PostgreSQL and presents structured results.
+## 2. Key Features
 
-### 2. Dynamic Dataset Analysis
-- Upload CSV files and ingest them into PostgreSQL.
-- Automatically discover uploaded tables and their schemas.
-- Switch between the original e-commerce database and uploaded datasets.
-- Generate dataset-specific KPIs, trends, breakdowns, and insights.
-- Scope analytical queries to the currently selected dataset.
+### Natural Language to SQL
 
-### 3. Retrieval-Augmented Generation (RAG)
-- Processes business policy documents for semantic retrieval.
-- Generates embeddings using Sentence Transformers.
-- Uses FAISS for vector similarity search.
-- Retrieves relevant document context to answer questions.
-- Supports document-based questions alongside structured data analysis.
+- Converts natural-language questions into SQL using Llama 3.2.
+- Retrieves relevant database schema information to provide context for SQL generation.
+- Validates generated SQL before execution.
+- Executes analytical queries against PostgreSQL.
+- Presents query results and analytical summaries through the interface.
 
-### 4. Intelligent Query Routing
-The intent router classifies incoming questions into four categories:
+### Dynamic Dataset Analysis
+
+- Upload CSV files and ingest their contents into PostgreSQL.
+- Automatically inspect uploaded table structures.
+- Discover and select available datasets.
+- Perform dataset-specific analytical queries.
+- Generate KPIs, summaries, trends, and visualisations based on available data.
+
+### Retrieval-Augmented Generation (RAG)
+
+- Loads business policy documents into the document-processing pipeline.
+- Splits documents into smaller chunks for retrieval.
+- Generates vector embeddings using Sentence Transformers.
+- Uses FAISS for semantic similarity search.
+- Retrieves relevant document context for question answering.
+- Grounds document-based responses in retrieved information.
+
+### Intelligent Query Routing
+
+Datrix includes an intent-routing layer that classifies incoming questions into four categories.
 
 | Intent | Purpose |
 |---|---|
@@ -53,119 +68,161 @@ The intent router classifies incoming questions into four categories:
 | HYBRID | Combines structured data and document context |
 | AMBIGUOUS | Identifies questions requiring clarification |
 
-### 5. Interactive Analytics Dashboard
-- Dataset-aware KPI cards and visualisations.
+This routing layer determines which processing pipeline should handle a user's question.
+
+### Interactive Analytics Dashboard
+
+- Dataset-aware KPI cards.
+- Interactive charts and visualisations.
 - Trend and category-level analysis.
 - Business insights and column statistics.
 - Sample records and data exploration.
 - Dashboard updates when the active dataset changes.
 
----
+### Application Security
 
-## How It Works
+- User authentication and session management.
+- CSRF protection for authenticated operations.
+- PostgreSQL Row-Level Security for dataset isolation.
+- User-specific dataset ownership and access checks.
+
+## 3. System Architecture
+
+Datrix uses a modular architecture that separates frontend interaction, backend processing, structured data analysis, and document retrieval.
 
 ```mermaid
 flowchart TD
-    A[User Question] --> B[Next.js Frontend]
+    A[User] --> B[Next.js Frontend]
     B --> C[FastAPI Backend]
-    C --> D[Intent Classification]
+    C --> D[Intent Router]
 
-    D -->|DATA| E[Schema Retrieval]
-    E --> F[LLM SQL Generation]
-    F --> G[SQL Validation]
+    D -->|DATA| E[Schema Retriever]
+    E --> F[Llama 3.2]
+    F --> G[SQL Validator]
     G --> H[PostgreSQL]
-    H --> I[Query Results and Insights]
+    H --> I[Result Analyzer]
 
-    D -->|DOCUMENT| J[Document Embeddings]
-    J --> K[FAISS Vector Search]
-    K --> L[RAG Response]
+    D -->|DOCUMENT| J[Document Processing]
+    J --> K[Sentence Transformers]
+    K --> L[FAISS Search]
+    L --> M[RAG Answer Generation]
 
     D -->|HYBRID| E
-    D -->|HYBRID| K
+    D -->|HYBRID| L
 
-    I --> M[Interactive Dashboard]
-    L --> N[Conversational Response]
+    I --> N[Analytical Response]
+    M --> N
+    N --> B
 ```
 
-### Analytical Workflow
+### Analytical Request Lifecycle
 
-1. The user submits a natural-language question.
-2. The intent router identifies the appropriate processing pipeline.
-3. For data questions, the schema retriever identifies relevant tables and columns.
-4. Llama 3.2 generates an SQL query using the retrieved schema context.
-5. The generated query undergoes validation before database execution.
-6. PostgreSQL returns the results, which are presented through the application.
-7. For document questions, FAISS retrieves relevant content and the RAG pipeline generates a contextual response.
+1. The user submits a natural-language question through the frontend.
+2. The FastAPI backend receives the request.
+3. The intent router determines whether the request requires structured data, document retrieval, or both.
+4. For structured questions, the schema retriever identifies relevant tables and columns.
+5. The LLM generates an SQL query using the retrieved schema context.
+6. The SQL validation layer checks the generated query before execution.
+7. PostgreSQL executes the query and returns structured results.
+8. The result-analysis components generate analytical summaries and insights.
+9. For document questions, FAISS retrieves relevant document chunks and the RAG pipeline generates a contextual response.
+10. The frontend presents the resulting information.
 
----
-
-## Technology Stack
+## 4. Technology Stack
 
 | Layer | Technologies |
 |---|---|
 | Frontend | Next.js, React, TypeScript |
 | Backend | Python, FastAPI |
 | Database | PostgreSQL |
-| Language Model | Llama 3.2, Ollama |
-| Embedding Model | Sentence Transformers |
-| Vector Database / Search | FAISS |
-| Data Analysis | Python, SQL |
+| LLM | Llama 3.2 |
+| Model Runtime | Ollama |
+| Embeddings | Sentence Transformers |
+| Vector Search | FAISS |
+| Data Processing | Python, SQL |
 | Visualisation | Recharts |
+| API Communication | REST, Server-Sent Events |
 | Version Control | Git, GitHub |
 
----
-
-## Example Questions
-
-The platform supports natural-language analytical questions such as:
+## 5. Example Use Cases
 
 **Structured Data Analysis**
+
 - How many orders are present in the database?
-- What is the average salary by department?
 - Which categories generate the highest revenue?
-- Show the monthly trend for the selected dataset.
+- Calculate total sales and profit by region.
+- Show monthly performance trends.
+- Which products have the highest sales?
 
 **Document Intelligence**
+
 - What is the return policy?
 - What are the shipping guidelines?
 - Explain the seller policy.
+- What does the payment policy specify?
 
-**Dynamic Dataset Analysis**
-- Upload an employee or sales CSV.
+**Hybrid Analysis**
+
+- Compare sales performance with the relevant business policies.
+- Analyse structured business data alongside supporting document information.
+
+**Uploaded Dataset Analysis**
+
+- Upload an employee, sales, or other CSV dataset.
 - Select the uploaded dataset.
 - Ask questions about its columns and records.
-- Explore automatically generated KPIs and visualisations.
+- Explore the resulting analytical summaries and visualisations.
 
----
-
-## Project Structure
+## 6. Project Structure
 
 ```text
 ai-data-analyst/
 │
 ├── app/
 │   ├── main.py
+│   ├── auth.py
+│   ├── csv_importer.py
+│   ├── datasets_store.py
 │   ├── dashboard.py
 │   ├── data_pipeline.py
 │   ├── intent_router.py
 │   ├── query_pipeline.py
+│   ├── schema_inspector.py
 │   ├── schema_retriever.py
 │   ├── sql_generator.py
-│   └── rag_answer.py
+│   ├── sql_templates.py
+│   ├── sql_validator.py
+│   ├── sql_executor.py
+│   ├── result_analyzer.py
+│   ├── insight_generator.py
+│   ├── document_loader.py
+│   ├── vector_store.py
+│   ├── rag_answer.py
+│   ├── hybrid_pipeline.py
+│   └── evaluation/
 │
 ├── database/
+│   └── migrations/
+│
+├── documents/
+│   ├── payment_policy.txt
+│   ├── return_policy.txt
+│   ├── seller_policy.txt
+│   └── shipping_policy.txt
+│
+├── evaluation/
 ├── frontend/
-├── uploads/
+├── screenshots/
+├── tests/
 ├── vector_db/
 │
 ├── requirements.txt
 ├── requirements-lock.txt
+├── RUN_INSTRUCTIONS.md
 └── README.md
 ```
 
----
-
-## Getting Started
+## 7. Getting Started
 
 ### Prerequisites
 
@@ -174,41 +231,45 @@ ai-data-analyst/
 - PostgreSQL
 - Ollama
 
-### 1. Clone the repository
+### Clone the Repository
 
 ```bash
 git clone https://github.com/manasdeshpande06-oss/ai-data-analyst.git
+
 cd ai-data-analyst
 ```
 
-### 2. Set up the Python environment
+### Set Up the Python Environment
 
 ```bash
 python3.12 -m venv .venv312
+
 source .venv312/bin/activate
+
 pip install -r requirements.txt
 ```
 
-### 3. Configure the database and environment
+### Configure PostgreSQL
 
-- Set up PostgreSQL.
-- Configure the database connection using the environment variables expected by the backend.
-- Configure the frontend environment variables.
-- Set up the database schema and required application data.
+1. Install and start PostgreSQL.
+2. Create the application database.
+3. Configure the backend environment variables.
+4. Apply the required database schema and migrations.
+5. Configure the required database roles and permissions.
 
-Keep credentials and environment files private. Never commit secrets to GitHub.
+Refer to `RUN_INSTRUCTIONS.md` for the project's setup details.
 
-### 4. Set up the language model
+### Configure Ollama
 
-Install Ollama and download the model:
+Install Ollama and download the required model:
 
 ```bash
 ollama pull llama3.2
 ```
 
-Ensure Ollama is running before starting the application.
+Ensure Ollama is running before starting the backend.
 
-### 5. Run the backend
+### Start the Backend
 
 From the project root:
 
@@ -216,107 +277,140 @@ From the project root:
 uvicorn app.main:app --reload
 ```
 
-Backend: `http://127.0.0.1:8000`
+Backend:
 
-API documentation: `http://127.0.0.1:8000/docs`
+`http://127.0.0.1:8000`
 
-### 6. Run the frontend
+API documentation:
+
+`http://127.0.0.1:8000/docs`
+
+### Start the Frontend
 
 Open another terminal:
 
 ```bash
 cd frontend
+
 npm install
+
 npm run dev
 ```
 
-Frontend: `http://localhost:3000`
+Frontend:
 
----
+`http://localhost:3000`
 
-## Engineering Highlights
+**Configuration note:** Configure the required environment variables for the backend and frontend before starting the application. Never commit actual credentials, API keys, or secret environment files.
 
-This project focuses on more than generating responses from an LLM. It brings together several components required for a practical AI-powered analytics application:
+## 8. Testing and Evaluation
 
-- **Schema-aware SQL generation:** Uses database structure to guide query generation.
-- **Dataset isolation:** Supports dataset-scoped analysis instead of blindly querying unrelated tables.
-- **Hybrid information retrieval:** Handles both structured database queries and unstructured business documents.
-- **Dynamic dashboard generation:** Adapts analytical summaries and visualisations to the active dataset.
-- **Modular backend architecture:** Separates intent routing, schema retrieval, SQL generation, query execution, and document retrieval.
-
----
-## Testing & Evaluation
+Datrix includes testing and evaluation infrastructure for its backend and AI-powered analytical workflows.
 
 ### Software Testing
 
-The application has undergone backend and integration testing across its core analytical workflows.
+The project includes tests covering:
 
-| Component | Validation |
+- Backend functionality.
+- CSV ingestion and validation.
+- Authentication and user-level dataset isolation.
+- Dataset management and analytical workflows.
+
+The backend test suite previously recorded 16 passing tests. Test results should be re-run against the current version before being treated as a current release metric.
+
+### AI Evaluation Infrastructure
+
+The repository includes an SQL evaluation framework with test cases, reference results, and evaluation scripts.
+
+Relevant evaluation areas include:
+
+| Evaluation Area | Objective |
 |---|---|
-| Backend test suite | 16/16 tests passed |
-| Text-to-SQL | SQL generation, validation and execution verified |
-| Dataset selection | Dataset-scoped query execution verified |
-| CSV ingestion | Uploaded table discovery and analysis verified |
-| Dashboard APIs | Dataset-specific KPI and analytics endpoints verified |
-| RAG pipeline | Business policy document retrieval verified |
-| Frontend | Core dashboard and dataset-switching workflows manually verified |
+| SQL Correctness | Compare generated query results against expected results |
+| Schema Retrieval | Assess retrieval of relevant tables and columns |
+| Intent Classification | Evaluate DATA, DOCUMENT, HYBRID and AMBIGUOUS routing |
+| RAG Retrieval | Assess relevance of retrieved document chunks |
+| Answer Grounding | Check whether responses are supported by retrieved context or query results |
 
-### AI Evaluation Framework
+Formal quantitative AI evaluation results are not currently reported as a verified benchmark.
 
-The system's AI components can be evaluated across the following dimensions:
+## 9. Deployment Architecture
 
-- **SQL Correctness:** Compare generated query results against expected database results.
-- **Schema Retrieval:** Assess whether relevant tables and columns are retrieved for a question.
-- **RAG Relevance:** Evaluate the relevance of retrieved document chunks.
-- **Answer Faithfulness:** Verify that generated responses are grounded in retrieved context or query results.
-- **Intent Classification:** Evaluate routing performance across DATA, DOCUMENT, HYBRID and AMBIGUOUS categories.
+The current application uses a split deployment architecture:
 
-Formal quantitative AI evaluation benchmarks are not currently reported.
+- **Frontend:** Next.js application deployed on Vercel.
+- **Backend:** FastAPI running on the developer's local machine.
+- **Public backend connectivity:** ngrok HTTPS tunnel.
+- **Database and LLM runtime:** PostgreSQL and Ollama running in the local development environment.
 
-## Future Enhancements
+The frontend communicates with the backend through the configured API proxy.
 
-- Cloud deployment with a publicly accessible demo.
-- Support for additional data formats.
-- Advanced analytical and predictive capabilities.
-- Improved SQL explanations and query transparency.
+**Deployment limitation:** The backend currently depends on the developer's machine being online, with FastAPI and ngrok running. This is a demonstration deployment rather than an independently hosted, always-available production backend.
 
----
-## Application Screenshots
+## 10. Engineering Challenges and Learning
+
+Key engineering areas explored during development include:
+
+- Designing a schema-aware Text-to-SQL pipeline.
+- Separating structured database queries from unstructured document retrieval.
+- Building an intent router for multiple AI processing paths.
+- Managing dynamically uploaded datasets in PostgreSQL.
+- Implementing user-level database isolation.
+- Validating LLM-generated SQL before execution.
+- Integrating a local LLM runtime with a web application.
+- Connecting a deployed frontend to a locally hosted backend.
+
+## 11. Current Limitations and Future Improvements
+
+Current areas for improvement include:
+
+- Improving SQL generation accuracy for complex analytical questions.
+- Strengthening metric-aware business insight generation.
+- Improving date-format detection and analytical handling.
+- Expanding quantitative RAG and Text-to-SQL evaluation.
+- Supporting larger CSV uploads.
+- Moving the backend and model runtime to persistent cloud infrastructure.
+
+These are ongoing engineering improvements rather than features claimed as already completed.
+
+## 12. Application Screenshots
 
 ### Overview Dashboard
 
-Explore dataset-specific KPIs, analytical summaries, and interactive visualisations.
+Dataset-specific KPIs, summaries, and interactive visualisations.
 
-![Overview Dashboard 1](<screenshots/Overview 1.png>)
+![Overview Dashboard 1](screenshots/Overview%201.png)
 
-![Overview Dashboard 2](<screenshots/Overview 2.png>)
+![Overview Dashboard 2](screenshots/Overview%202.png)
 
 ### AI Analyst
 
-Ask questions in natural language and receive data-driven answers through the Text-to-SQL and RAG pipelines.
+Natural-language interaction with the Text-to-SQL and document retrieval pipelines.
 
-![AI Analyst 1](<screenshots/AI Analyst 1.png>)
+![AI Analyst 1](screenshots/AI%20Analyst%201.png)
 
-![AI Analyst 2](<screenshots/Ai Analyst 2.png>)
+![AI Analyst 2](screenshots/Ai%20Analyst%202.png)
 
 ### Data Explorer
 
-Explore uploaded datasets and interact with their underlying data.
+Explore uploaded datasets and their underlying records.
 
 ![Data Explorer](screenshots/DataExplorer.png)
 
 ### Business Insights
 
-Discover trends, patterns, and analytical insights from your selected dataset.
+Explore analytical summaries and insights.
 
 ![Business Insights](screenshots/BusinessInsights.png)
 
-## About the Developer
+---
+
+## About
 
 **Manas Deshpande**
 
 Computer Engineering Student | AI & Data Analytics
 
-Interested in building practical AI applications that combine LLMs, data engineering, and intelligent analytics.
+Interested in building practical AI applications involving LLMs, retrieval systems, data engineering, and intelligent analytics.
 
 [GitHub Profile](https://github.com/manasdeshpande06-oss)

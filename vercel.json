@@ -4,7 +4,7 @@
   "functions": {
     "app/main.py": {
       "maxDuration": 300,
-      "excludeFiles": "{frontend/**,tests/**,evaluation/**,screenshots/**,database/**,.venv*/**,venv/**,node_modules/**,uploads/**,**/.env,**/.env.*,test_chart.html,frontend.py,README.md,RUN_INSTRUCTIONS.md}"
+      "excludeFiles": "{frontend/**,tests/**,evaluation/**,screenshots/**,database/**,.venv*/**,venv/**,node_modules/**,uploads/**,**/.env,**/.env.*,test_chart.html,frontend.py,package.json,package-lock.json,requirements.txt,requirements-lock.txt,README.md,RUN_INSTRUCTIONS.md}"
     }
   }
 }

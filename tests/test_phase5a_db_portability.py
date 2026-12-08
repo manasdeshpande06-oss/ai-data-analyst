@@ -153,8 +153,10 @@ class TestStalePoolRecovery(unittest.TestCase):
         self.assertEqual(fake_pool.putconn.call_count, 2)
         fake_pool.putconn.assert_any_call(closed_conn, close=True)
         fake_pool.putconn.assert_any_call(stale_conn, close=True)
-        healthy_conn.set_session.assert_called_once_with(readonly=True)
-        cur_cm.__enter__.return_value.execute.assert_called_once_with("SELECT 1")
+        healthy_conn.set_session.assert_not_called()
+        cur_cm.__enter__.return_value.execute.assert_any_call("SELECT 1")
+        cur_cm.__enter__.return_value.execute.assert_any_call("SET TRANSACTION READ ONLY")
+        self.assertEqual(healthy_conn.rollback.call_count, 2)
 
         wrapped.close()
         fake_pool.putconn.assert_called_with(healthy_conn, close=False)

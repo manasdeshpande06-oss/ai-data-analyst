@@ -1,8 +1,13 @@
 # Frontend & legacy local UI
 frontend/
 frontend.py
+package.json
 package-lock.json
 node_modules/
+
+# Alternate non-Vercel dependency manifests (Vercel uses pyproject.toml + uv.lock)
+requirements.txt
+requirements-lock.txt
 
 # Tests, evaluations, screenshots & artifacts
 tests/

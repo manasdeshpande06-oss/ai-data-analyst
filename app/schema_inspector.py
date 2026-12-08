@@ -23,6 +23,19 @@ _load_env_files()
 SUPPORTED_SCHEMAS = ("public", "uploaded")
 SCHEMA_CACHE_TTL_SECONDS = 60.0
 DEFAULT_DB_CONNECT_TIMEOUT = 10
+DEFAULT_DB_POOL_MINCONN = 1
+DEFAULT_DB_POOL_MAXCONN = 8
+
+
+def _parse_int_env(name: str, default: int, minimum: int = 0) -> int:
+    """Parse an integer env var safely with default fallback and lower-bound clamp."""
+    raw = (os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
 
 
 def resolve_db_sslmode(host: str) -> str | None:
@@ -38,13 +51,15 @@ def resolve_db_sslmode(host: str) -> str | None:
 
 def get_db_connect_timeout() -> int:
     """Resolve PostgreSQL connection timeout in seconds from DB_CONNECT_TIMEOUT."""
-    raw = (os.getenv("DB_CONNECT_TIMEOUT") or "").strip()
-    if not raw:
-        return DEFAULT_DB_CONNECT_TIMEOUT
-    try:
-        return max(1, int(raw))
-    except ValueError:
-        return DEFAULT_DB_CONNECT_TIMEOUT
+    return _parse_int_env("DB_CONNECT_TIMEOUT", DEFAULT_DB_CONNECT_TIMEOUT, minimum=1)
+
+
+def get_db_pool_bounds() -> tuple[int, int]:
+    """Resolve read-only connection pool bounds from DB_POOL_MINCONN and DB_POOL_MAXCONN."""
+    _load_env_files()
+    maxconn = _parse_int_env("DB_POOL_MAXCONN", DEFAULT_DB_POOL_MAXCONN, minimum=1)
+    minconn = _parse_int_env("DB_POOL_MINCONN", DEFAULT_DB_POOL_MINCONN, minimum=0)
+    return min(minconn, maxconn), maxconn
 
 
 def get_readonly_db_config() -> dict:
@@ -119,21 +134,25 @@ def _get_pool():
                 raise RuntimeError(
                     "DB_PASSWORD is not set. Check your .env file."
                 )
+            minconn, maxconn = get_db_pool_bounds()
             _READONLY_POOL = pg_pool.ThreadedConnectionPool(
-                minconn=1,
-                maxconn=8,
+                minconn=minconn,
+                maxconn=maxconn,
                 **config,
             )
     return _READONLY_POOL
 
 
 def _prepare_readonly_connection(conn) -> None:
-    """Verify pooled connection liveness, reset transaction state, and enforce read-only."""
+    """Verify pooled connection liveness, reset state, and start a read-only transaction."""
+    if getattr(conn, "autocommit", False) is True:
+        conn.autocommit = False
     conn.rollback()
-    conn.set_session(readonly=True)
     with conn.cursor() as cursor:
         cursor.execute("SELECT 1")
     conn.rollback()
+    with conn.cursor() as cursor:
+        cursor.execute("SET TRANSACTION READ ONLY")
 
 
 def get_connection():

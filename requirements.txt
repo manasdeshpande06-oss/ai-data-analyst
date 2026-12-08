@@ -8,6 +8,7 @@ plotly
 faiss-cpu
 numpy
 ollama
+google-genai
 psycopg2-binary
 sentence-transformers
 pglast

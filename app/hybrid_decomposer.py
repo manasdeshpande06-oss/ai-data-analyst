@@ -1,5 +1,4 @@
-from ollama import chat
-import json
+from app.llm_client import generate_json
 
 
 def decompose_hybrid_question(question):
@@ -43,75 +42,30 @@ USER QUESTION:
 {question} 
 """
 
-    response = chat(
-        model="llama3.2:3b",
-        messages=[
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        options={
-            "temperature": 0,
-            "num_predict": 140,
-        },
-        keep_alive="10m",
-        format="json"
+    result = generate_json(
+        prompt,
+        temperature=0.0,
+        max_output_tokens=140,
     )
-    content = response["message"]["content"].strip()
 
-    print("\nRAW LLM RESPONSE:")
-    print(repr(content))
+    data_q = result.get("data_question")
+    doc_q = result.get("document_question")
 
-    # Remove markdown code fences if the model adds them
-    if content.startswith("```"):
-        lines = content.splitlines()
-
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-
-        content = "\n".join(lines).strip()
-
-    # Find the JSON object if the model added extra text
-    start = content.find("{")
-    end = content.rfind("}")
-
-    if start == -1 or end == -1:
-        return {
-            "error": "Could not find JSON object in decomposer response.",
-            "raw_response": content
-        }
-
-    json_content = content[start:end + 1]
-
-    try:
-        result = json.loads(json_content)
-
-    except json.JSONDecodeError as e:
-        return {
-            "error": "Could not parse the decomposer response.",
-            "raw_response": content,
-            "json_error": str(e)
-        }
-
-    if "data_question" not in result:
+    if not isinstance(data_q, str) or not data_q.strip():
         return {
             "error": "Decomposer response is missing data_question.",
-            "raw_response": content
+            "raw_response": result,
         }
 
-    if "document_question" not in result:
+    if not isinstance(doc_q, str) or not doc_q.strip():
         return {
             "error": "Decomposer response is missing document_question.",
-            "raw_response": content
+            "raw_response": result,
         }
 
     return {
-        "data_question": result["data_question"],
-        "document_question": result["document_question"]
+        "data_question": data_q.strip(),
+        "document_question": doc_q.strip(),
     }
 
 

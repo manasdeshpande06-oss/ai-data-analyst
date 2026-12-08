@@ -1,14 +1,14 @@
 
 import json
 import re
-import ollama
+from app.llm_client import LLMError, LLMResponseError, generate_json, get_gemini_model
 
 
 # =========================================================
 # CONFIGURATION
 # =========================================================
 
-MODEL_NAME = "llama3.2:3b"
+MODEL_NAME = get_gemini_model()
 
 VALID_INTENTS = {
     "DATA",
@@ -177,40 +177,22 @@ def classify_with_llm(question):
 
 
     try:
-
-        response = ollama.chat(
-            model=MODEL_NAME,
-            messages=[
-                {
-                    "role": "system",
-                    "content": system_prompt
-                },
-                {
-                    "role": "user",
-                    "content": question
-                }
-            ],
-            options={
-                "temperature": 0,
-                "num_predict": 80,
-            },
-            keep_alive="10m",
-            format="json"
+        result = generate_json(
+            question,
+            system_prompt=system_prompt,
+            temperature=0.0,
+            max_output_tokens=80,
         )
 
-        raw_response = response["message"]["content"]
-
-        result = json.loads(raw_response)
-
-        intent = result.get("intent", "").upper()
+        intent = str(result.get("intent", "")).upper()
         confidence = float(result.get("confidence", 0))
-        reason = result.get("reason", "No reason provided.")
+        reason = str(result.get("reason", "No reason provided."))
 
         if intent not in VALID_INTENTS:
-            raise ValueError("Invalid intent returned by LLM.")
+            raise LLMResponseError("Invalid intent returned by LLM.")
 
         if not 0 <= confidence <= 1:
-            raise ValueError("Invalid confidence value.")
+            raise LLMResponseError("Invalid confidence value returned by LLM.")
 
         return {
             "intent": intent,
@@ -219,14 +201,10 @@ def classify_with_llm(question):
             "reason": reason
         }
 
+    except LLMError:
+        raise
     except Exception as error:
-
-        return {
-            "intent": "AMBIGUOUS",
-            "confidence": 0.0,
-            "method": "FALLBACK",
-            "reason": f"LLM classification failed: {error}"
-        }
+        raise LLMResponseError(f"LLM intent classification returned malformed output: {error}") from error
 def is_general_conversation(question):
 
     question = normalize_question(question)

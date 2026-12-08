@@ -176,7 +176,93 @@ def analyze_result(columns, rows, question=""):
         "message": "Results are best displayed as a table."
     }
 
-def calculate_result_facts(columns, rows):
+_FACT_STOPWORDS = {
+    "what", "which", "show", "list", "give", "find", "total", "average", "avg",
+    "sum", "count", "min", "minimum", "max", "maximum", "highest", "lowest",
+    "top", "bottom", "rank", "ranking", "order", "ordered", "sorted", "sort",
+    "by", "per", "for", "each", "all", "across", "in", "of", "the", "and",
+    "with", "from", "between", "value", "values", "rows", "records",
+}
+
+
+_TIME_DIMENSION_TOKENS = {
+    "year", "yr", "quarter", "qtr", "month", "week", "day", "hour", "id",
+}
+
+
+def _is_dimension_numeric_column(col_name: str) -> bool:
+    """Return True if a numeric column represents a calendar bucket or identifier rather than a measure."""
+    lower = (col_name or "").lower()
+    tokens = [t for t in lower.split("_") if t]
+    if lower in _TIME_DIMENSION_TOKENS or lower.endswith("_id"):
+        return True
+    return any(tok in _TIME_DIMENSION_TOKENS for tok in tokens) and not any(
+        m in lower for m in ("sales", "revenue", "profit", "amount", "price", "cost", "margin", "total", "avg", "count", "qty", "quantity", "orders")
+    )
+
+
+def _select_focus_numeric_column(numeric_columns, question=""):
+    """Pick the numeric metric column most aligned with the user's question."""
+    keys = list(numeric_columns.keys())
+    if not keys:
+        return None
+    measure_keys = [k for k in keys if not _is_dimension_numeric_column(k)] or keys
+    if len(measure_keys) == 1 or not (question or "").strip():
+        return measure_keys[0]
+
+    q_lower = question.lower()
+    import re
+    q_words = [
+        w for w in re.findall(r"[a-z0-9]+", q_lower)
+        if len(w) >= 3 and w not in _FACT_STOPWORDS
+    ]
+    if not q_words:
+        return measure_keys[0]
+
+    best_col = measure_keys[0]
+    best_score = -1
+    for col in measure_keys:
+        col_lower = col.lower()
+        col_readable = col_lower.replace("_", " ")
+        score = 0
+        if col_readable in q_lower or col_lower in q_lower:
+            score += 100
+        col_tokens = [t for t in col_lower.split("_") if len(t) >= 3 and t not in _FACT_STOPWORDS]
+        for tok in col_tokens:
+            if tok in q_words:
+                score += 20
+        # Strong preference for explicit ranking target phrases like "by profit" / "highest profit"
+        for tok in col_tokens:
+            if re.search(rf"\b(by|rank(?:ed|ing)? by|highest|lowest|top|most)\s+(?:total\s+|average\s+)?{re.escape(tok)}\b", q_lower):
+                score += 40
+        if score > best_score:
+            best_score = score
+            best_col = col
+
+    return best_col
+
+
+def _format_category_value(val):
+    """Normalize category / bucket values into JSON-serializable, readable labels."""
+    from datetime import date, datetime
+    from decimal import Decimal
+
+    if isinstance(val, datetime):
+        if val.hour == 0 and val.minute == 0 and val.second == 0 and val.microsecond == 0:
+            return val.date().isoformat()
+        return val.isoformat()
+    if isinstance(val, date):
+        return val.isoformat()
+    if isinstance(val, (int, float, Decimal)) and not isinstance(val, bool):
+        if float(val).is_integer():
+            return str(int(val))
+        return float(val)
+    if val is None or isinstance(val, (str, bool)):
+        return val
+    return str(val)
+
+
+def calculate_result_facts(columns, rows, question=""):
     """
     Calculate verified numerical facts from SQL query results.
     """
@@ -223,6 +309,8 @@ def calculate_result_facts(columns, rows):
         }
 
     facts = {}
+    focus_numeric_column = _select_focus_numeric_column(numeric_columns, question=question)
+    facts["focus_metric"] = focus_numeric_column
 
     for column, values in numeric_columns.items():
 
@@ -234,23 +322,28 @@ def calculate_result_facts(columns, rows):
             "maximum": round(max(values), 2)
         }
 
-    # Identify the first categorical column
+    # Identify the primary grouping column (text category, or numeric time bucket like order_year)
     categorical_columns = [
         column for column in columns
         if column not in numeric_columns
     ]
+    if not categorical_columns and len(numeric_columns) >= 2:
+        categorical_columns = [
+            column for column in numeric_columns
+            if column != focus_numeric_column and _is_dimension_numeric_column(column)
+        ]
 
     if categorical_columns and len(numeric_columns) >= 1:
 
         category_column = categorical_columns[0]
-        numeric_column = list(numeric_columns.keys())[0]
+        numeric_column = focus_numeric_column or list(numeric_columns.keys())[0]
 
         category_index = columns.index(category_column)
         numeric_index = columns.index(numeric_column)
 
         category_values = [
             (
-                row[category_index],
+                _format_category_value(row[category_index]),
                 float(row[numeric_index])
             )
             for row in rows

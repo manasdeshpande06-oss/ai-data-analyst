@@ -15,7 +15,11 @@ from dotenv import load_dotenv
 from psycopg2 import sql
 from psycopg2.extras import execute_values
 
-from app.schema_inspector import invalidate_schema_cache
+from app.schema_inspector import (
+    get_db_connect_timeout,
+    invalidate_schema_cache,
+    resolve_db_sslmode,
+)
 
 load_dotenv()
 
@@ -83,6 +87,9 @@ DATE_FORMATS = (
     "%d-%b-%Y",
     "%d %b %Y",
     "%b %d, %Y",
+    "%d-%B-%Y",
+    "%d %B %Y",
+    "%B %d, %Y",
 )
 
 TIMESTAMP_FORMATS = (
@@ -97,6 +104,32 @@ TIMESTAMP_FORMATS = (
     "%Y/%m/%d %H:%M:%S",
     "%Y/%m/%d %H:%M",
 )
+
+ISO_YYYY_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]")
+
+# Format families used for whole-column disambiguation in Pass 1 and exact parsing in Pass 2.
+DATE_FORMAT_FAMILIES: dict[str, dict[str, tuple[str, ...]]] = {
+    "ISO_AND_NAMED": {
+        "date": DATE_FORMATS,
+        "timestamp": TIMESTAMP_FORMATS,
+    },
+    "MDY_SLASH": {
+        "date": ("%m/%d/%Y",),
+        "timestamp": ("%m/%d/%Y %H:%M:%S", "%m/%d/%Y %H:%M"),
+    },
+    "DMY_SLASH": {
+        "date": ("%d/%m/%Y",),
+        "timestamp": ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M"),
+    },
+    "MDY_DASH": {
+        "date": ("%m-%d-%Y",),
+        "timestamp": ("%m-%d-%Y %H:%M:%S", "%m-%d-%Y %H:%M"),
+    },
+    "DMY_DASH": {
+        "date": ("%d-%m-%Y",),
+        "timestamp": ("%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M"),
+    },
+}
 
 
 class CSVUploadError(Exception):
@@ -120,13 +153,20 @@ def _get_ingest_db_config():
             status_code=503,
         )
 
-    return {
-        "host": os.getenv("DB_HOST", "localhost"),
-        "port": int(os.getenv("DB_PORT", "5432")),
-        "database": os.getenv("DB_NAME", "ai_analyst"),
-        "user": os.getenv("DB_INGEST_USER", "ai_analyst_ingest"),
+    host = (os.getenv("DB_HOST") or "").strip() or "localhost"
+    port_raw = (os.getenv("DB_PORT") or "").strip() or "5432"
+    config = {
+        "host": host,
+        "port": int(port_raw),
+        "database": (os.getenv("DB_NAME") or "").strip() or "ai_analyst",
+        "user": (os.getenv("DB_INGEST_USER") or "").strip() or "ai_analyst_ingest",
         "password": password,
+        "connect_timeout": get_db_connect_timeout(),
     }
+    sslmode = resolve_db_sslmode(host)
+    if sslmode:
+        config["sslmode"] = sslmode
+    return config
 
 
 def get_ingest_connection():
@@ -217,10 +257,10 @@ def is_text_locked_column(column_name: str) -> bool:
     return bool(TEXT_IDENTIFIER_PATTERN.search(column_name))
 
 
-def _parse_date(value: str) -> date | None:
+def _parse_date(value: str, formats: tuple[str, ...] = DATE_FORMATS) -> date | None:
     if not any(sep in value for sep in ("-", "/", " ")):
         return None
-    for fmt in DATE_FORMATS:
+    for fmt in formats:
         try:
             return datetime.strptime(value, fmt).date()
         except ValueError:
@@ -228,20 +268,50 @@ def _parse_date(value: str) -> date | None:
     return None
 
 
-def _parse_timestamp(value: str) -> datetime | None:
+def _parse_timestamp(
+    value: str,
+    formats: tuple[str, ...] = TIMESTAMP_FORMATS,
+    allow_iso_fallback: bool = True,
+) -> datetime | None:
     if ":" not in value or not any(sep in value for sep in ("-", "/")):
         return None
-    for fmt in TIMESTAMP_FORMATS:
+    for fmt in formats:
         try:
             return datetime.strptime(value, fmt)
         except ValueError:
             continue
-    if "T" in value or " " in value:
+    if allow_iso_fallback and ISO_YYYY_PREFIX_RE.match(value):
         try:
             return datetime.fromisoformat(value)
         except ValueError:
             return None
     return None
+
+
+def _match_date_families(raw_value: str) -> dict[str, str]:
+    """Return compatible {family_name: 'DATE' | 'TIMESTAMP'} matches for a scalar cell."""
+    stripped = raw_value.strip()
+    if (
+        not stripped
+        or stripped.lower() in MISSING_INFERENCE_TOKENS
+        or stripped.lower() in ("true", "false")
+        or LEADING_ZERO_NUMBER_RE.match(stripped)
+        or INTEGER_RE.match(stripped)
+        or DECIMAL_RE.match(stripped)
+    ):
+        return {}
+
+    matches: dict[str, str] = {}
+    for family_name, spec in DATE_FORMAT_FAMILIES.items():
+        if _parse_date(stripped, spec["date"]) is not None:
+            matches[family_name] = "DATE"
+        elif _parse_timestamp(
+            stripped,
+            spec["timestamp"],
+            allow_iso_fallback=(family_name == "ISO_AND_NAMED"),
+        ) is not None:
+            matches[family_name] = "TIMESTAMP"
+    return matches
 
 
 def _infer_cell_type(raw_value: str) -> str | None:
@@ -305,7 +375,11 @@ def _widen_type(current: str | None, candidate: str | None) -> str | None:
     return "TEXT"
 
 
-def _convert_cell(raw_value: str, pg_type: str):
+def _convert_cell(
+    raw_value: str,
+    pg_type: str,
+    date_family: str | None = None,
+):
     """Convert a raw CSV cell string into a typed Python value for psycopg2."""
     if raw_value is None:
         return None
@@ -334,17 +408,24 @@ def _convert_cell(raw_value: str, pg_type: str):
     if pg_type == "NUMERIC":
         return Decimal(stripped)
 
+    family_spec = DATE_FORMAT_FAMILIES.get(date_family or "ISO_AND_NAMED", DATE_FORMAT_FAMILIES["ISO_AND_NAMED"])
+    allow_iso = (date_family or "ISO_AND_NAMED") == "ISO_AND_NAMED"
+
     if pg_type == "DATE":
-        parsed = _parse_date(stripped)
+        parsed = _parse_date(stripped, family_spec["date"])
         if parsed is None:
             raise ValueError("Invalid date value")
         return parsed
 
     if pg_type == "TIMESTAMP":
-        parsed_ts = _parse_timestamp(stripped)
+        parsed_ts = _parse_timestamp(
+            stripped,
+            family_spec["timestamp"],
+            allow_iso_fallback=allow_iso,
+        )
         if parsed_ts is not None:
             return parsed_ts
-        parsed_d = _parse_date(stripped)
+        parsed_d = _parse_date(stripped, family_spec["date"])
         if parsed_d is not None:
             return datetime(parsed_d.year, parsed_d.month, parsed_d.day)
         raise ValueError("Invalid timestamp value")
@@ -407,10 +488,13 @@ def _spool_and_validate_stream(file_obj) -> tempfile.SpooledTemporaryFile:
         raise
 
 
-def analyze_csv_stream(binary_file) -> tuple[list[str], list[str], int]:
+def analyze_csv_stream_with_formats(
+    binary_file,
+) -> tuple[list[str], list[str], int, list[str | None]]:
     """
     First pass over the CSV stream:
-    validate headers, row structure, row limits, and infer PostgreSQL column types.
+    validate headers, row structure, row limits, infer PostgreSQL column types,
+    and perform column-wide disambiguation for date/timestamp formats.
     """
     binary_file.seek(0)
     text_stream = io.TextIOWrapper(binary_file, encoding="utf-8-sig", newline="")
@@ -428,6 +512,11 @@ def analyze_csv_stream(binary_file) -> tuple[list[str], list[str], int]:
         inferred_types: list[str | None] = [
             "TEXT" if is_text_locked_column(col) else None
             for col in columns
+        ]
+        # None = no date/timestamp cells observed yet; set = remaining compatible format families
+        column_date_families: list[set[str] | None] = [
+            set() if inferred_types[idx] == "TEXT" else None
+            for idx in range(num_cols)
         ]
 
         row_count = 0
@@ -451,22 +540,87 @@ def analyze_csv_stream(binary_file) -> tuple[list[str], list[str], int]:
                 for idx, cell in enumerate(row):
                     if inferred_types[idx] == "TEXT":
                         continue
-                    cell_type = _infer_cell_type(cell)
+
+                    stripped = cell.strip()
+                    if stripped.lower() in MISSING_INFERENCE_TOKENS:
+                        continue
+
+                    family_matches = _match_date_families(stripped)
+                    if family_matches:
+                        if inferred_types[idx] in ("BOOLEAN", "INTEGER", "BIGINT", "NUMERIC"):
+                            inferred_types[idx] = "TEXT"
+                            column_date_families[idx] = set()
+                            continue
+
+                        matched_names = set(family_matches.keys())
+                        if column_date_families[idx] is None:
+                            column_date_families[idx] = matched_names
+                        else:
+                            column_date_families[idx] = column_date_families[idx] & matched_names
+
+                        if not column_date_families[idx]:
+                            inferred_types[idx] = "TEXT"
+                            continue
+
+                        cell_kind = (
+                            "TIMESTAMP"
+                            if any(family_matches[fam] == "TIMESTAMP" for fam in column_date_families[idx])
+                            else "DATE"
+                        )
+                        inferred_types[idx] = _widen_type(inferred_types[idx], cell_kind)
+                        continue
+
+                    # Non-date scalar value: if we already accumulated date candidates, widen to TEXT
+                    if column_date_families[idx] is not None:
+                        inferred_types[idx] = "TEXT"
+                        column_date_families[idx] = set()
+                        continue
+
+                    cell_type = _infer_cell_type(stripped)
                     inferred_types[idx] = _widen_type(inferred_types[idx], cell_type)
+                    if inferred_types[idx] == "TEXT":
+                        column_date_families[idx] = set()
         except csv.Error as exc:
             raise CSVUploadError(f"Malformed CSV file: {exc}") from exc
 
         if row_count == 0:
             raise CSVUploadError("CSV file contains headers but no data rows.")
 
-        final_types = [t or "TEXT" for t in inferred_types]
-        return columns, final_types, row_count
+        final_types: list[str] = []
+        resolved_families: list[str | None] = []
+        for idx, col_type in enumerate(inferred_types):
+            resolved_type = col_type or "TEXT"
+            if resolved_type in ("DATE", "TIMESTAMP"):
+                families = column_date_families[idx] or set()
+                if len(families) == 1:
+                    final_types.append(resolved_type)
+                    resolved_families.append(next(iter(families)))
+                else:
+                    # Keep ambiguous or conflicting date formats safely as TEXT instead of guessing
+                    final_types.append("TEXT")
+                    resolved_families.append(None)
+            else:
+                final_types.append(resolved_type)
+                resolved_families.append(None)
+
+        return columns, final_types, row_count, resolved_families
     finally:
         # Detach wrapper so underlying SpooledTemporaryFile stays open for pass 2
         text_stream.detach()
 
 
-def _iter_converted_batches(binary_file, col_types: list[str], num_cols: int):
+def analyze_csv_stream(binary_file) -> tuple[list[str], list[str], int]:
+    """First pass over the CSV stream returning (columns, col_types, row_count)."""
+    columns, final_types, row_count, _ = analyze_csv_stream_with_formats(binary_file)
+    return columns, final_types, row_count
+
+
+def _iter_converted_batches(
+    binary_file,
+    col_types: list[str],
+    num_cols: int,
+    date_families: list[str | None] | None = None,
+):
     """Yield converted row batches for parameterized PostgreSQL insertion."""
     binary_file.seek(0)
     text_stream = io.TextIOWrapper(binary_file, encoding="utf-8-sig", newline="")
@@ -483,7 +637,11 @@ def _iter_converted_batches(binary_file, col_types: list[str], num_cols: int):
                 raise CSVUploadError("Malformed CSV detected during import.")
 
             converted = tuple(
-                _convert_cell(cell, col_types[idx])
+                _convert_cell(
+                    cell,
+                    col_types[idx],
+                    date_family=date_families[idx] if date_families else None,
+                )
                 for idx, cell in enumerate(row)
             )
             batch.append(converted)
@@ -527,7 +685,7 @@ def ingest_csv_file(
     connection = None
 
     try:
-        columns, col_types, expected_rows = analyze_csv_stream(spooled)
+        columns, col_types, expected_rows, resolved_date_families = analyze_csv_stream_with_formats(spooled)
         connection = get_ingest_connection()
         dataset_id: str | None = None
 
@@ -593,7 +751,12 @@ def ingest_csv_file(
             )
 
             imported_rows = 0
-            for batch in _iter_converted_batches(spooled, col_types, len(columns)):
+            for batch in _iter_converted_batches(
+                spooled,
+                col_types,
+                len(columns),
+                date_families=resolved_date_families,
+            ):
                 execute_values(cursor, insert_stmt.as_string(connection), batch)
                 imported_rows += len(batch)
 

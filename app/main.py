@@ -18,6 +18,7 @@ from app.datasets_store import (
 )
 from app.csv_importer import CSVUploadError, ingest_csv_file
 from app.intent_router import classify_intent_detailed
+from app.llm_client import LLMError
 from app.insight_generator import generate_insights
 from app.query_pipeline import prepare_data_payload, run_query_pipeline
 from app.rag_answer import generate_answer, generate_answer_stream
@@ -190,6 +191,11 @@ def query_data(
                 )
             }
 
+    except LLMError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+        ) from exc
     except HTTPException:
         raise
     except Exception:
@@ -349,6 +355,8 @@ def query_data_stream(
                 "classification": intent_result,
                 "message": "Please ask a question about the business data or company policies.",
             })
+        except LLMError as exc:
+            yield _format_sse("error", {"detail": exc.detail, "status_code": exc.status_code})
         except HTTPException as exc:
             yield _format_sse("error", {"detail": exc.detail})
         except Exception:

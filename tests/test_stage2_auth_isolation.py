@@ -140,8 +140,8 @@ class TestStage2MultiUserLivePostgreSQL(unittest.TestCase):
         email_a = f"usera_{tag}@example.com"
         email_b = f"userb_{tag}@example.com"
 
-        client_a = TestClient(app)
-        client_b = TestClient(app)
+        client_a = TestClient(app, base_url="https://testserver")
+        client_b = TestClient(app, base_url="https://testserver")
 
         # Validation checks
         bad_pw = client_a.post(

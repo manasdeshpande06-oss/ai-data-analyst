@@ -47,6 +47,7 @@ def prepare_data_payload(
     result_facts = calculate_result_facts(
         result["columns"],
         result["rows"],
+        question=question,
     )
     chart = generate_chart(analysis)
     chart_json = json.loads(chart.to_json()) if chart is not None else None

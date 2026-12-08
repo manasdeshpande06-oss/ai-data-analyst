@@ -3,9 +3,9 @@
 
 import logging
 import time
-from ollama import chat
 from collections import defaultdict
 
+from app.llm_client import generate_text, stream_text
 from app.vector_store import search_documents
 
 perf_logger = logging.getLogger("ai_analyst.perf")
@@ -86,11 +86,10 @@ def generate_answer(question, top_k=TOP_K):
         return "I don't have enough information in the provided documents."
 
     t_gen0 = time.perf_counter()
-    response = chat(
-        model="llama3.2:3b",
-        messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0, "num_predict": 180},
-        keep_alive="10m",
+    answer = generate_text(
+        prompt,
+        temperature=0.0,
+        max_output_tokens=180,
     )
     gen_ms = (time.perf_counter() - t_gen0) * 1000
     perf_logger.info(
@@ -100,29 +99,23 @@ def generate_answer(question, top_k=TOP_K):
         len(sources),
     )
 
-    answer = response["message"]["content"].strip()
     citations = "\n\nSources:\n" + "\n".join(f"- {source}" for source in sources)
     return answer + citations
 
 
 def generate_answer_stream(question, top_k=TOP_K):
-    """Stream Ollama RAG answer tokens live, then yield formatted citations."""
+    """Stream Gemini RAG answer tokens live, then yield formatted citations."""
     prompt, sources, _ = _prepare_rag_prompt(question, top_k=top_k)
     if prompt is None:
         yield "I don't have enough information in the provided documents."
         return
 
-    stream = chat(
-        model="llama3.2:3b",
-        messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0, "num_predict": 180},
-        keep_alive="10m",
-        stream=True,
-    )
-    for chunk in stream:
-        token = (chunk.get("message") or {}).get("content") or ""
-        if token:
-            yield token
+    for token in stream_text(
+        prompt,
+        temperature=0.0,
+        max_output_tokens=180,
+    ):
+        yield token
 
     if sources:
         yield "\n\nSources:\n" + "\n".join(f"- {source}" for source in sources)

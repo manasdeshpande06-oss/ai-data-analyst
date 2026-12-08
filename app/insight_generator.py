@@ -1,7 +1,8 @@
 
 import json
 import re
-from ollama import chat
+from app.llm_client import LLMError, generate_text
+from app.result_analyzer import _is_dimension_numeric_column
 
 def build_safe_fallback(result_facts):
     """
@@ -261,7 +262,7 @@ def generate_insights(question, result_facts):
                 f"for {metric_name}."
             )
 
-    facts_json = json.dumps(result_facts, indent=2)
+    facts_json = json.dumps(result_facts, indent=2, default=str)
 
     numeric_summaries = [
         (key, details)
@@ -269,6 +270,12 @@ def generate_insights(question, result_facts):
         if isinstance(details, dict)
         and {"count", "total", "average", "minimum", "maximum"}.issubset(details.keys())
     ]
+
+    focus_metric = result_facts.get("focus_metric")
+    if focus_metric:
+        focused = next(((k, d) for k, d in numeric_summaries if k == focus_metric), None)
+        if focused is not None:
+            numeric_summaries = [focused] + [(k, d) for k, d in numeric_summaries if k != focus_metric]
 
     top_3 = result_facts.get("top_3")
     bottom_3 = result_facts.get("bottom_3")
@@ -279,6 +286,30 @@ def generate_insights(question, result_facts):
         metric_key, summary = numeric_summaries[0]
         metric_label = str(metric_key).replace("_", " ")
         leader = top_3[0]
+        leader_val = leader.get("value")
+        leader_val_str = f"{leader_val:,.2f}" if isinstance(leader_val, (int, float)) else str(leader_val)
+        row_count = int(summary["count"])
+
+        secondary_notes = [
+            f"{str(k).replace('_', ' ')}: {d['total']:,.2f}"
+            for k, d in numeric_summaries[1:3]
+            if isinstance(d.get("total"), (int, float))
+            and not _is_dimension_numeric_column(k)
+        ]
+
+        if row_count == 1:
+            obs_parts = [f"A single matching group ({leader.get('category')}) was returned with {metric_label} of {leader_val_str}."]
+            if secondary_notes:
+                obs_parts.append(f"Other reported metrics: {', '.join(secondary_notes)}.")
+            return (
+                f"Key Finding:\n"
+                f"{leader.get('category')} ranks first with {metric_label} of {leader_val_str}.\n\n"
+                f"Important Observations:\n"
+                f"{' '.join(obs_parts)}\n\n"
+                f"Business Interpretation:\n"
+                f"The query isolated {leader.get('category')} as the top matching entry for {metric_label}."
+            )
+
         leader_share_note = ""
         if isinstance(top_3_shares, list) and top_3_shares:
             pct = top_3_shares[0].get("percentage")
@@ -286,7 +317,7 @@ def generate_insights(question, result_facts):
                 leader_share_note = f" ({pct}% of returned rows)"
 
         obs_parts = [
-            f"Top entries: "
+            "Top entries: "
             + ", ".join(
                 f"{item.get('category')} ({item.get('value'):,.2f})"
                 if isinstance(item.get("value"), (int, float))
@@ -294,7 +325,7 @@ def generate_insights(question, result_facts):
                 for item in top_3
             )
             + ".",
-            f"Across {summary['count']} returned rows, {metric_label} totals {summary['total']:,.2f} "
+            f"Across {row_count} returned rows, {metric_label} totals {summary['total']:,.2f} "
             f"with an average of {summary['average']:,.2f} "
             f"(range {summary['minimum']:,.2f} to {summary['maximum']:,.2f}).",
         ]
@@ -308,29 +339,44 @@ def generate_insights(question, result_facts):
                 obs_parts.append(
                     f"Lowest returned entry: {lowest.get('category')} ({lowest.get('value'):,.2f})."
                 )
+        if secondary_notes:
+            obs_parts.append(f"Additional returned totals: {', '.join(secondary_notes)}.")
 
-        leader_val = leader.get("value")
-        leader_val_str = f"{leader_val:,.2f}" if isinstance(leader_val, (int, float)) else str(leader_val)
         return (
             f"Key Finding:\n"
             f"{leader.get('category')} has the highest {metric_label} at {leader_val_str}{leader_share_note}.\n\n"
             f"Important Observations:\n"
             f"{' '.join(obs_parts)}\n\n"
             f"Business Interpretation:\n"
-            f"The returned query rows establish the distribution of {metric_label} across {summary['count']} groups."
+            f"The returned query rows establish the distribution of {metric_label} across {row_count} groups."
         )
 
     if numeric_summaries:
         metric_key, summary = numeric_summaries[0]
         metric_label = str(metric_key).replace("_", " ")
+        row_count = int(summary["count"])
+        if row_count == 1:
+            metric_pairs = [
+                f"{str(k).replace('_', ' ')}: {d['total']:,.2f}"
+                for k, d in numeric_summaries
+                if isinstance(d.get("total"), (int, float))
+            ]
+            return (
+                f"Key Finding:\n"
+                f"The query returned {metric_label} of {summary['total']:,.2f}.\n\n"
+                f"Important Observations:\n"
+                f"Reported summary values: {', '.join(metric_pairs)}.\n\n"
+                f"Business Interpretation:\n"
+                f"These figures represent the aggregate result for the requested metric(s)."
+            )
         return (
             f"Key Finding:\n"
-            f"Across {summary['count']} returned rows, {metric_label} averages {summary['average']:,.2f} "
+            f"Across {row_count} returned rows, {metric_label} averages {summary['average']:,.2f} "
             f"(total {summary['total']:,.2f}).\n\n"
             f"Important Observations:\n"
             f"Values range from a minimum of {summary['minimum']:,.2f} to a maximum of {summary['maximum']:,.2f}.\n\n"
             f"Business Interpretation:\n"
-            f"These metrics summarize the {summary['count']} rows returned for this query."
+            f"These metrics summarize the {row_count} rows returned for this query."
         )
 
     prompt = f"""
@@ -375,18 +421,15 @@ Return only the insights.
 """
 
     try:
-        response = chat(
-            model="llama3.2:3b",
-            messages=[
-                {"role": "user", "content": prompt}
-            ],
-            options={"temperature": 0, "num_predict": 180},
-            keep_alive="10m",
+        generated_text = generate_text(
+            prompt,
+            temperature=0.0,
+            max_output_tokens=180,
         )
-
-        generated_text = response.message.content.strip()
 
         return validate_insights(generated_text, result_facts)
 
+    except LLMError:
+        raise
     except Exception as error:
         return f"Unable to generate business insights: {error}"

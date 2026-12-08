@@ -1,15 +1,18 @@
+import os
 from pathlib import Path
 import pickle
 import threading
 
 import faiss
-from sentence_transformers import SentenceTransformer
 
 from app.document_loader import create_chunks
 
+# Deferred import placeholder so auth, dataset, and SQL-only requests do not load PyTorch.
+SentenceTransformer = None
+
 
 # --------------------------------------------------
-# Paths
+# Paths & Model Cache Configuration
 # --------------------------------------------------
 
 BASE_DIR = Path(__file__).parent.parent
@@ -21,7 +24,7 @@ METADATA_PATH = VECTOR_DB_DIR / "metadata.pkl"
 
 
 # --------------------------------------------------
-# Embedding Model (cached, local-first)
+# Embedding Model (lazy, thread-safe, cache-aware)
 # --------------------------------------------------
 
 MODEL_NAME = "all-MiniLM-L6-v2"
@@ -36,25 +39,88 @@ _CACHED_CHUNKS = None
 _CACHED_MTIMES = None
 
 
+def _is_vercel_environment() -> bool:
+    return bool(
+        (os.getenv("VERCEL") or "").strip()
+        or (os.getenv("VERCEL_ENV") or "").strip()
+        or (os.getenv("VERCEL_URL") or "").strip()
+    )
+
+
+def resolve_hf_cache_dir() -> Path:
+    """Resolve the Hugging Face cache directory, defaulting to writable /tmp/huggingface on Vercel."""
+    configured = (os.getenv("HF_HOME") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    if _is_vercel_environment():
+        return Path("/tmp/huggingface")
+    return Path.home() / ".cache" / "huggingface"
+
+
+def _configure_hf_cache() -> Path:
+    """Ensure HF_HOME points to a writable location when explicitly configured or running on Vercel."""
+    cache_dir = resolve_hf_cache_dir()
+    if (os.getenv("HF_HOME") or "").strip() or _is_vercel_environment():
+        os.environ["HF_HOME"] = str(cache_dir)
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
+
+
+def _is_offline_mode() -> bool:
+    for var in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE"):
+        if (os.getenv(var) or "").strip().lower() in {"1", "true", "yes"}:
+            return True
+    return False
+
+
+def _get_sentence_transformer_cls():
+    global SentenceTransformer
+    if SentenceTransformer is None:
+        from sentence_transformers import SentenceTransformer as _SentenceTransformer
+        SentenceTransformer = _SentenceTransformer
+    return SentenceTransformer
+
+
 def _load_embedding_model():
     global _EMBEDDING_MODEL
     if _EMBEDDING_MODEL is not None:
         return _EMBEDDING_MODEL
 
     with _MODEL_LOCK:
-        if _EMBEDDING_MODEL is None:
-            try:
-                _EMBEDDING_MODEL = SentenceTransformer(
-                    MODEL_NAME,
-                    local_files_only=True,
-                )
-            except Exception:
-                _EMBEDDING_MODEL = SentenceTransformer(MODEL_NAME)
-    return _EMBEDDING_MODEL
+        if _EMBEDDING_MODEL is not None:
+            return _EMBEDDING_MODEL
+
+        cache_dir = _configure_hf_cache()
+        model_cls = _get_sentence_transformer_cls()
+
+        try:
+            _EMBEDDING_MODEL = model_cls(
+                MODEL_NAME,
+                local_files_only=True,
+            )
+            return _EMBEDDING_MODEL
+        except Exception as local_exc:
+            if _is_offline_mode():
+                raise RuntimeError(
+                    f"Embedding model '{MODEL_NAME}' is not available in local cache '{cache_dir}' "
+                    f"while offline mode is enabled ({type(local_exc).__name__})."
+                ) from local_exc
+
+        try:
+            _EMBEDDING_MODEL = model_cls(MODEL_NAME)
+            return _EMBEDDING_MODEL
+        except Exception as remote_exc:
+            raise RuntimeError(
+                f"Failed to load embedding model '{MODEL_NAME}' using cache '{cache_dir}': "
+                f"{type(remote_exc).__name__}: {remote_exc}"
+            ) from remote_exc
 
 
-# Preserve module-level `model` attribute for backward compatibility
-model = _load_embedding_model()
+def __getattr__(name: str):
+    """Preserve lazy backward-compatible attribute access for `vector_store.model`."""
+    if name == "model":
+        return _load_embedding_model()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _get_cached_index_and_chunks():

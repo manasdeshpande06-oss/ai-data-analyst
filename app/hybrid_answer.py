@@ -1,4 +1,4 @@
-from ollama import chat
+from app.llm_client import generate_text, stream_text
 
 
 def _build_hybrid_prompt(question, data_result, document_answer):
@@ -28,26 +28,18 @@ ANSWER:"""
 
 def generate_hybrid_answer(question, data_result, document_answer):
     prompt = _build_hybrid_prompt(question, data_result, document_answer)
-    response = chat(
-        model="llama3.2:3b",
-        messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0, "num_predict": 180},
-        keep_alive="10m",
+    return generate_text(
+        prompt,
+        temperature=0.0,
+        max_output_tokens=180,
     )
-    return response["message"]["content"].strip()
 
 
 def generate_hybrid_answer_stream(question, data_result, document_answer):
-    """Stream Ollama hybrid synthesis tokens live."""
+    """Stream Gemini hybrid synthesis tokens live."""
     prompt = _build_hybrid_prompt(question, data_result, document_answer)
-    stream = chat(
-        model="llama3.2:3b",
-        messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0, "num_predict": 180},
-        keep_alive="10m",
-        stream=True,
+    yield from stream_text(
+        prompt,
+        temperature=0.0,
+        max_output_tokens=180,
     )
-    for chunk in stream:
-        token = (chunk.get("message") or {}).get("content") or ""
-        if token:
-            yield token

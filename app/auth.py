@@ -20,6 +20,8 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
+from app.schema_inspector import get_db_connect_timeout, resolve_db_sslmode
+
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _APP_DIR = Path(__file__).resolve().parent
 load_dotenv(_PROJECT_ROOT / ".env", override=False)
@@ -51,20 +53,32 @@ def _is_secure_cookie() -> bool:
     )
 
 
-def get_auth_connection():
-    """Return a transactional connection for app_auth metadata using ai_analyst_ingest."""
+def get_auth_db_config() -> dict[str, Any]:
+    """Build auth/metadata PostgreSQL connection config from environment variables."""
     load_dotenv(_PROJECT_ROOT / ".env", override=False)
     load_dotenv(_APP_DIR / ".env", override=False)
     password = os.getenv("DB_INGEST_PASSWORD")
     if not password:
         raise RuntimeError("DB_INGEST_PASSWORD environment variable is not configured.")
-    return psycopg2.connect(
-        host=os.getenv("DB_HOST", "localhost"),
-        port=os.getenv("DB_PORT", "5432"),
-        dbname=os.getenv("DB_NAME", "ai_analyst"),
-        user=os.getenv("DB_INGEST_USER", "ai_analyst_ingest"),
-        password=password,
-    )
+    host = (os.getenv("DB_HOST") or "").strip() or "localhost"
+    port = (os.getenv("DB_PORT") or "").strip() or "5432"
+    config: dict[str, Any] = {
+        "host": host,
+        "port": port,
+        "dbname": (os.getenv("DB_NAME") or "").strip() or "ai_analyst",
+        "user": (os.getenv("DB_INGEST_USER") or "").strip() or "ai_analyst_ingest",
+        "password": password,
+        "connect_timeout": get_db_connect_timeout(),
+    }
+    sslmode = resolve_db_sslmode(host)
+    if sslmode:
+        config["sslmode"] = sslmode
+    return config
+
+
+def get_auth_connection():
+    """Return a transactional connection for app_auth metadata using ai_analyst_ingest."""
+    return psycopg2.connect(**get_auth_db_config())
 
 
 def hash_password(password: str) -> str:

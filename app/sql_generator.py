@@ -1,5 +1,5 @@
 
-from ollama import chat
+from app.llm_client import generate_text, strip_markdown_fences
 from app.schema_retriever import (
     retrieve_relevant_tables,
     format_schema_for_llm,
@@ -31,25 +31,35 @@ SQL RULES:
 - Generate ONLY ONE SELECT query.
 - WITH queries are allowed.
 - Never generate INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, GRANT, or REVOKE.
-- Use ONLY tables and columns present in the provided DATABASE SCHEMA.
-- Use the exact table and column names shown in the schema.
-- Do NOT prefix column names with `uploaded.` (never write `uploaded.column_name`). Use plain column names or a short alias like `t.column_name`.
-- Do not invent tables or columns.
-- Do not assume e-commerce tables or formulas that are not in the schema.
-- Whenever a question asks for a breakdown by a dimension or asks "which <group> has/generated the highest/lowest/most ...",
-  include that grouping column in BOTH SELECT and GROUP BY.
-- For "which <group> has/generated the highest/most ..." questions, ALWAYS include `ORDER BY <metric> DESC LIMIT 1`.
-- For "top N" questions, ALWAYS include `ORDER BY <metric> DESC LIMIT N`.
-- For "lowest" or "bottom N" questions, ALWAYS include `ORDER BY <metric> ASC LIMIT N`.
+- Use ONLY the exact table name and columns shown in DATABASE SCHEMA (e.g. FROM uploaded.<table_name>).
+- Always include a FROM clause matching the exact schema table name.
+- Never reference undeclared table aliases (such as s.col or o.col) unless you explicitly declare that alias in FROM (e.g. FROM uploaded.table_name AS t). Do NOT prefix column names with `uploaded.` (never write `uploaded.column_name`).
+- Do not invent tables, columns, or e-commerce formulas not in DATABASE SCHEMA.
+- Respect column data types shown in DATABASE SCHEMA:
+  * On native `date` or `timestamp` columns, use PostgreSQL date functions directly: EXTRACT(YEAR FROM col), EXTRACT(QUARTER FROM col), DATE_TRUNC('month', col), TO_CHAR(DATE_TRUNC('month', col), 'YYYY-MM'), and standard date comparisons like col >= DATE '2017-01-01' AND col <= DATE '2017-12-31' (or BETWEEN '2017-01-01' AND '2017-12-31').
+  * NEVER cast `date` or `timestamp` columns to NUMERIC (`::numeric`, CAST(... AS numeric)).
+  * NEVER use SUBSTR(), SUBSTRING(), or LEFT() on native `date` or `timestamp` columns.
+  * On `text` columns containing date strings, do NOT pass them directly to DATE_TRUNC() or EXTRACT() without parsing with an explicit known format via TO_DATE(col, '<fmt>'), and never cast them to NUMERIC.
+  * Do not assume a column is DATE just because its name includes "date" — verify its `(type)` in DATABASE SCHEMA.
+- BREAKDOWN & GROUPING RULES (COMPLETE RESULTS):
+  * For breakdowns by a dimension or time period ("by segment", "by category", "across all regions", "monthly", "quarterly", "yearly"), include the grouping column/expression in BOTH SELECT and GROUP BY and return ALL matching groups. NEVER add LIMIT 1 to a multi-group breakdown!
+  * Only use `ORDER BY <metric> DESC LIMIT 1` when the user explicitly asks for the single winner ("Which <group> has the highest/most..."), or `LIMIT N` when asked for Top N / Bottom N.
+- KPI FORMULAS WHEN RELEVANT COLUMNS EXIST:
+  * Average Order Value (AOV): When order_id exists, FIRST compute order totals in a subquery/CTE grouped by order_id (SUM(sales_col)), THEN compute AVG(order_total). Never cast order_date or order_id to numeric.
+  * Profit Margin: When asked for profit margin with profit and sales columns, compute SUM(profit) / NULLIF(SUM(sales), 0) (multiply by 100.0 if percentage is requested).
 - Ignore NULL values naturally with SQL aggregates (AVG, SUM, MIN, MAX, COUNT(col)).
-- Use clear aliases for aggregate outputs (e.g. AS average_salary).
-- Return ONLY the SQL query.
-- Do not return markdown code fences, explanations, or text before/after the SQL.
-- The output must begin directly with SELECT or WITH.
+- Use clear aliases for outputs.
+- Return ONLY the SQL query without markdown fences or explanations. Must begin directly with SELECT or WITH.
 
-EXAMPLE PATTERN FOR "Which <group> has the highest/most ...":
+EXAMPLE 1 — Multi-group breakdown (returns all groups, NO LIMIT):
+SELECT category, SUM(sales) AS total_sales
+FROM uploaded.example_table
+GROUP BY category
+ORDER BY total_sales DESC;
+
+EXAMPLE 2 — Single highest winner (LIMIT 1):
 SELECT group_col, AVG(metric_col) AS average_metric
-FROM uploaded_dataset
+FROM uploaded.example_table
 GROUP BY group_col
 ORDER BY average_metric DESC
 LIMIT 1;
@@ -82,13 +92,14 @@ POSTGRESQL ERROR:
 RULES:
 
 - Return exactly one complete PostgreSQL SELECT query.
-- Use ONLY tables and columns present in the DATABASE SCHEMA.
-- Do NOT prefix column names with `uploaded.` (never write `uploaded.column_name`). Use plain column names or a short alias like `t.column_name`.
+- Use ONLY the exact table and columns present in DATABASE SCHEMA, always including a valid FROM clause.
+- If the error mentions an undefined alias or missing FROM-clause entry (e.g. "s" or "o"), remove the undeclared alias or declare a valid alias in FROM (e.g. FROM uploaded.table_name AS t). Never prefix columns with `uploaded.`.
+- If the error involves casting dates to numeric, SUBSTR on a date, or date_trunc on text:
+  * On native `date`/`timestamp` columns, use EXTRACT(YEAR/QUARTER FROM col) or DATE_TRUNC('month', col) directly without ::numeric or SUBSTR.
+  * Never repeat invalid casts such as order_date::numeric or CAST(order_date AS numeric).
+- Preserve all requested output columns, aggregations, filters, grouping (no spurious LIMIT 1 on breakdowns), sorting, and LIMIT clauses.
 - Do not use INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, GRANT, or REVOKE.
-- Do not invent tables or columns.
-- Preserve all requested output columns, aggregations, filters, grouping, sorting, and LIMIT clauses.
-- Return ONLY SQL with no markdown or explanations.
-- The output must begin directly with SELECT or WITH.
+- Return ONLY SQL with no markdown or explanations, starting directly with SELECT or WITH.
 
 CORRECTED SQL:
 """
@@ -115,15 +126,9 @@ def generate_sql(question, dataset=None, retrieved_schema=None):
         if fast_sql:
             return fast_sql
         prompt = _build_uploaded_sql_prompt(question, schema_text)
-        response = chat(
-            model="llama3.2:3b",
-            messages=[{"role": "user", "content": prompt}],
-            options={"temperature": 0, "num_predict": 200},
-            keep_alive="10m",
+        sql = strip_markdown_fences(
+            generate_text(prompt, temperature=0.0, max_output_tokens=200)
         )
-        sql = response["message"]["content"].strip()
-        if sql.startswith("```"):
-            sql = sql.replace("```sql", "").replace("```", "").strip()
         return sql
 
     prompt = f"""
@@ -323,6 +328,7 @@ SQL RULES:
 - Never generate REVOKE.
 - Use ONLY tables and columns present in the provided schema.
 - Use proper foreign-key relationships for JOINs.
+- For DATE or TIMESTAMP columns, use EXTRACT(YEAR/QUARTER FROM col) or DATE_TRUNC('month', col) directly; NEVER cast dates to numeric or call SUBSTR() on date columns.
 
 For revenue calculations by product category, always use:
 SUM(order_items.quantity * order_items.unit_price).
@@ -427,29 +433,9 @@ USER QUESTION:
 SQL:
 """
 
-    response = chat(
-        model="llama3.2:3b",
-        messages=[
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        options={
-            "temperature": 0,
-            "num_predict": 220,
-        },
-        keep_alive="10m",
+    sql = strip_markdown_fences(
+        generate_text(prompt, temperature=0.0, max_output_tokens=220)
     )
-
-    sql = response["message"]["content"].strip()
-
-    # Remove markdown code fences if generated
-    if sql.startswith("```"):
-        sql = sql.replace("```sql", "")
-        sql = sql.replace("```", "")
-        sql = sql.strip()
-
     return sql
 
 
@@ -553,27 +539,9 @@ RULES:
 CORRECTED SQL:
 """
 
-    response = chat(
-        model="llama3.2:3b",
-        messages=[
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        options={
-            "temperature": 0,
-            "num_predict": 220,
-        },
-        keep_alive="10m",
+    sql = strip_markdown_fences(
+        generate_text(prompt, temperature=0.0, max_output_tokens=220)
     )
-
-    sql = response["message"]["content"].strip()
-
-    if sql.startswith("```"):
-        sql = sql.replace("```sql", "")
-        sql = sql.replace("```", "").strip()
-
     return sql
 
 

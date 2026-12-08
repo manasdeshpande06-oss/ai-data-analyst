@@ -412,9 +412,9 @@ class TestPerformanceOptimizations(unittest.TestCase):
             "value": 56125.0,
             "result_count": 1,
         }
-        with patch("app.insight_generator.chat") as mock_chat:
+        with patch("app.insight_generator.generate_text") as mock_llm:
             text = generate_insights("What is the average salary?", facts)
-            mock_chat.assert_not_called()
+            mock_llm.assert_not_called()
             self.assertIn("56,125.00", text)
 
     def test_schema_cache_and_invalidation(self):

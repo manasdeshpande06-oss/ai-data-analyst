@@ -2996,7 +2996,7 @@ export default function Home() {
                     ["Frontend", "Next.js / TypeScript"],
                     ["Backend", "Python / FastAPI"],
                     ["Database", "PostgreSQL"],
-                    ["Language model", "Llama 3.2 via Ollama"],
+                    ["Language model", "Gemini-3.5 Flash"],
                     ["Retrieval", "FAISS"],
                     ["Embeddings", "all-MiniLM-L6-v2"],
                     ["Visualization", "Recharts"],

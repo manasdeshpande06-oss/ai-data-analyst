@@ -501,16 +501,26 @@ def format_schema_for_llm(schema):
 
     for table_name, info in schema.items():
 
+        table_schema = info.get("schema", "public")
+        fq_name = f"{table_schema}.{table_name}" if table_schema == "uploaded" else table_name
         output.append(
-            f"TABLE: {table_name}"
+            f"TABLE: {fq_name}"
         )
 
         output.append("COLUMNS:")
 
         for column in info["columns"]:
+            col_name = column["name"]
+            col_type = column["type"]
+            col_type_lower = str(col_type).lower()
+            hint = ""
+            if col_type_lower in {"date", "timestamp without time zone", "timestamp with time zone", "timestamp"}:
+                hint = " [native PostgreSQL date/timestamp: use EXTRACT/DATE_TRUNC directly; never cast to numeric or use SUBSTR]"
+            elif table_schema == "uploaded" and col_type_lower in {"text", "character varying"} and "date" in col_name.lower():
+                hint = " [stored as TEXT, not native DATE]"
 
             output.append(
-                f"- {column['name']} ({column['type']})"
+                f"- {col_name} ({col_type}){hint}"
             )
 
         if info["primary_keys"]:

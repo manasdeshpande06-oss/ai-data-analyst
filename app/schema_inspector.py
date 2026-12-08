@@ -2,24 +2,71 @@ import os
 import threading
 import time
 from collections import defaultdict
+from pathlib import Path
 
 import psycopg2
 from dotenv import load_dotenv
 from psycopg2 import pool as pg_pool
 from psycopg2 import sql
 
-load_dotenv()
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_APP_DIR = Path(__file__).resolve().parent
+
+
+def _load_env_files():
+    load_dotenv(_PROJECT_ROOT / ".env", override=False)
+    load_dotenv(_APP_DIR / ".env", override=False)
+
+
+_load_env_files()
 
 SUPPORTED_SCHEMAS = ("public", "uploaded")
 SCHEMA_CACHE_TTL_SECONDS = 60.0
+DEFAULT_DB_CONNECT_TIMEOUT = 10
 
-DB_CONFIG = {
-    "host": "localhost",
-    "port": 5432,
-    "database": "ai_analyst",
-    "user": "ai_analyst_readonly",
-    "password": os.getenv("DB_PASSWORD"),
-}
+
+def resolve_db_sslmode(host: str) -> str | None:
+    """Resolve PostgreSQL sslmode from env, enforcing SSL by default for remote hosts."""
+    explicit = (os.getenv("DB_SSLMODE") or os.getenv("PGSSLMODE") or "").strip()
+    if explicit:
+        return explicit
+    normalized_host = (host or "").strip().lower()
+    if normalized_host in {"", "localhost", "127.0.0.1", "::1"} or normalized_host.startswith("/"):
+        return None
+    return "require"
+
+
+def get_db_connect_timeout() -> int:
+    """Resolve PostgreSQL connection timeout in seconds from DB_CONNECT_TIMEOUT."""
+    raw = (os.getenv("DB_CONNECT_TIMEOUT") or "").strip()
+    if not raw:
+        return DEFAULT_DB_CONNECT_TIMEOUT
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return DEFAULT_DB_CONNECT_TIMEOUT
+
+
+def get_readonly_db_config() -> dict:
+    """Build read-only PostgreSQL connection config from environment variables."""
+    _load_env_files()
+    host = (os.getenv("DB_HOST") or "").strip() or "localhost"
+    port_raw = (os.getenv("DB_PORT") or "").strip() or "5432"
+    config = {
+        "host": host,
+        "port": int(port_raw),
+        "database": (os.getenv("DB_NAME") or "").strip() or "ai_analyst",
+        "user": (os.getenv("DB_READONLY_USER") or "").strip() or "ai_analyst_readonly",
+        "password": os.getenv("DB_PASSWORD"),
+        "connect_timeout": get_db_connect_timeout(),
+    }
+    sslmode = resolve_db_sslmode(host)
+    if sslmode:
+        config["sslmode"] = sslmode
+    return config
+
+
+DB_CONFIG = get_readonly_db_config()
 
 _POOL_LOCK = threading.Lock()
 _READONLY_POOL = None
@@ -44,13 +91,14 @@ class _PooledConnectionWrapper:
         if self._closed or self._conn is None:
             return
         self._closed = True
+        broken = bool(self._conn.closed)
         try:
-            if not self._conn.closed:
+            if not broken:
                 self._conn.rollback()
         except Exception:
-            pass
+            broken = True
         try:
-            self._pool.putconn(self._conn, close=bool(self._conn.closed))
+            self._pool.putconn(self._conn, close=broken or bool(self._conn.closed))
         except Exception:
             pass
         self._conn = None
@@ -66,33 +114,62 @@ def _get_pool():
 
     with _POOL_LOCK:
         if _READONLY_POOL is None:
-            if not DB_CONFIG["password"]:
+            config = get_readonly_db_config()
+            if not config.get("password"):
                 raise RuntimeError(
                     "DB_PASSWORD is not set. Check your .env file."
                 )
             _READONLY_POOL = pg_pool.ThreadedConnectionPool(
                 minconn=1,
                 maxconn=8,
-                **DB_CONFIG,
+                **config,
             )
     return _READONLY_POOL
 
 
+def _prepare_readonly_connection(conn) -> None:
+    """Verify pooled connection liveness, reset transaction state, and enforce read-only."""
+    conn.rollback()
+    conn.set_session(readonly=True)
+    with conn.cursor() as cursor:
+        cursor.execute("SELECT 1")
+    conn.rollback()
+
+
 def get_connection():
-    """Obtain a strictly read-only PostgreSQL connection from the pool."""
+    """Obtain a live, strictly read-only PostgreSQL connection from the pool."""
     conn_pool = _get_pool()
-    conn = conn_pool.getconn()
-    try:
+    max_attempts = max(2, getattr(conn_pool, "maxconn", 8) + 1)
+
+    for attempt in range(max_attempts):
+        conn = conn_pool.getconn()
         if conn.closed:
-            conn_pool.putconn(conn, close=True)
-            conn = conn_pool.getconn()
-        # Reset any prior aborted state and enforce read-only session
-        conn.rollback()
-        conn.set_session(readonly=True)
-    except Exception:
-        conn_pool.putconn(conn, close=True)
-        raise
-    return _PooledConnectionWrapper(conn_pool, conn)
+            try:
+                conn_pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            continue
+
+        try:
+            _prepare_readonly_connection(conn)
+            return _PooledConnectionWrapper(conn_pool, conn)
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            try:
+                conn_pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            if attempt == max_attempts - 1:
+                raise
+        except Exception:
+            try:
+                conn_pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            raise
+
+    raise psycopg2.OperationalError(
+        "Unable to obtain an active read-only PostgreSQL connection from pool."
+    )
 
 
 def invalidate_schema_cache():

@@ -1,0 +1,30 @@
+# Frontend & legacy local UI
+frontend/
+frontend.py
+package-lock.json
+node_modules/
+
+# Tests, evaluations, screenshots & artifacts
+tests/
+evaluation/
+screenshots/
+test_chart.html
+uploads/
+
+# Local virtualenvs & caches
+.venv/
+.venv312/
+venv/
+__pycache__/
+*.py[cod]
+.DS_Store
+
+# Database setup scripts (not needed in serverless runtime)
+database/
+
+# Local environment secrets (never upload to Vercel)
+.env
+.env.*
+app/.env
+!.env.example
+

@@ -81,9 +81,20 @@ def run_data_question(
     result = None
     t_val0 = time.perf_counter()
 
+    column_types = {
+        col["name"].lower(): col["type"].lower()
+        for info in retrieved_schema.values()
+        for col in info.get("columns", [])
+        if col.get("name") and col.get("type")
+    }
+
     for attempt in range(max_attempts + 1):
 
-        valid, message = validate_sql(sql, allowed_tables=allowed_sql_tables)
+        valid, message = validate_sql(
+            sql,
+            allowed_tables=allowed_sql_tables,
+            column_types=column_types,
+        )
 
         if not valid:
             error_message = message

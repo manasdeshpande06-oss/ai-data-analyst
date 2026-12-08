@@ -2,21 +2,11 @@
 import os
 
 import psycopg2
-from dotenv import load_dotenv
-from app.schema_inspector import get_connection
+from app.schema_inspector import get_connection, get_readonly_db_config
 
 
-# Load environment variables
-load_dotenv()
-
-# Database configuration (kept for backward compatibility)
-DB_CONFIG = {
-    "host": "localhost",
-    "port": 5432,
-    "database": "ai_analyst",
-    "user": "ai_analyst_readonly",
-    "password": os.getenv("DB_PASSWORD"),
-}
+# Database configuration (kept for backward compatibility, sourced from env vars)
+DB_CONFIG = get_readonly_db_config()
 
 if not DB_CONFIG["password"]:
     raise RuntimeError(

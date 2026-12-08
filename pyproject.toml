@@ -1,0 +1,36 @@
+[project]
+name = "datrix-backend"
+version = "2.0.0"
+description = "Datrix AI-Powered Data Analyst FastAPI Backend"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi",
+    "pydantic",
+    "uvicorn",
+    "python-multipart",
+    "python-dotenv",
+    "plotly",
+    "faiss-cpu",
+    "numpy",
+    "ollama",
+    "google-genai",
+    "psycopg2-binary",
+    "sentence-transformers",
+    "pglast",
+    # Force Linux x86_64 builds (Vercel) to resolve CPU-only PyTorch instead of CUDA/Triton wheels.
+    "torch; sys_platform == 'linux'",
+]
+
+[tool.vercel]
+entrypoint = "app.main:app"
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
+

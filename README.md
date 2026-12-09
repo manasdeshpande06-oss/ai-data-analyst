@@ -47,38 +47,71 @@ Authenticated users can explore the built-in e-commerce database or upload their
 
 ## System Architecture
 
+Datrix follows a modular, API-driven architecture connecting the frontend, backend processing pipelines, and external data services.
+
 ```mermaid
-flowchart TD
-    User["User Browser"] --> UI["Next.js 16 Frontend (Vercel: datrix)"]
-    UI --> Proxy["Next.js API Proxy (/api/...)"]
-    Proxy --> API["FastAPI Backend (Vercel Python 3.12)"]
-    API --> Auth["Auth, CSRF & Dataset Scoping"]
-    API --> Router["Intent Router (Rules + Gemini JSON)"]
+flowchart TB
+    USER([User])
 
-    Router -->|DATA| Schema["Schema Retriever & SQL Templates"]
-    Schema --> SQLGen["Gemini SQL Generator & Corrector"]
-    SQLGen --> Validator["pglast AST SQL Validator"]
-    Validator --> PG["Neon PostgreSQL 18 (Read-Only + RLS)"]
-    PG --> Insights["Result Analyzer, Plotly & Validated Insights"]
+    subgraph FRONTEND["Frontend · Vercel"]
+        UI["Next.js 16<br/>React · TypeScript"]
+        PROXY["Next.js API Proxy"]
+        UI <--> PROXY
+    end
 
-    Router -->|DOCUMENT| LazyEmb["Lazy SentenceTransformer (all-MiniLM-L6-v2)"]
-    LazyEmb --> FAISS["Pre-Built FAISS Index (vector_db/)"]
-    FAISS --> RAG["Gemini RAG Answer & Token Stream"]
+    subgraph BACKEND["Backend · Vercel"]
+        API["FastAPI Application"]
+        AUTH["Authentication & Authorization"]
+        ROUTER["Intent Router"]
 
-    Router -->|HYBRID| Decomp["Gemini Hybrid Decomposer"]
-    Decomp --> Schema
-    Decomp --> LazyEmb
-    PG --> HybridAns["Gemini Hybrid Synthesis"]
-    RAG --> HybridAns
+        subgraph PIPELINES["Processing Pipelines"]
+            DATA["Data Analytics<br/>Schema Retrieval · Text-to-SQL"]
+            DOC["Document Intelligence<br/>Semantic Retrieval · RAG"]
+            HYBRID["Hybrid Processing<br/>Question Decomposition"]
+        end
 
-    Router -->|AMBIGUOUS| Clarify["Clarification Prompt"]
+        VALIDATOR["SQL AST Validation"]
+        SYNTHESIS["Answer & Insight Generation"]
+    end
 
-    Insights --> Stream["SSE Stream / JSON Response"]
-    RAG --> Stream
-    HybridAns --> Stream
-    Clarify --> Stream
+    subgraph SERVICES["Data & AI Services"]
+        GEMINI["Google Gemini API"]
+        DB[("Neon PostgreSQL")]
+        EMBEDDING["Sentence Transformers"]
+        FAISS[("FAISS Vector Index")]
+        DOCUMENTS[("Business Documents")]
+    end
+
+    USER <--> UI
+    PROXY <--> API
+    API --> AUTH --> ROUTER
+
+    ROUTER -->|DATA| DATA
+    ROUTER -->|DOCUMENT| DOC
+    ROUTER -->|HYBRID| HYBRID
+    ROUTER -->|AMBIGUOUS| API
+
+    DATA --> GEMINI
+    DATA --> VALIDATOR
+    VALIDATOR --> DB
+    DB --> SYNTHESIS
+
+    DOCUMENTS --> FAISS
+    DOC --> EMBEDDING
+    EMBEDDING --> FAISS
+    FAISS --> DOC
+    DOC --> GEMINI
+    GEMINI --> SYNTHESIS
+
+    HYBRID --> DATA
+    HYBRID --> DOC
+
+    SYNTHESIS --> GEMINI
+    SYNTHESIS --> API
+    API -->|SSE Streaming| PROXY
 ```
 
+**Deployment:** The Next.js frontend and FastAPI backend are deployed independently on Vercel. Neon PostgreSQL provides persistent data storage, while FAISS powers semantic document retrieval.
 
 ## Technology Stack
 

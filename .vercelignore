@@ -1,8 +1,8 @@
-# Frontend & legacy local UI
-frontend/
+# Legacy local UI & root Node stubs (frontend/ is deployed by the separate datrix project;
+# root vercel.json excludes frontend/** from the backend function bundle)
 frontend.py
-package.json
-package-lock.json
+/package.json
+/package-lock.json
 node_modules/
 
 # Alternate non-Vercel dependency manifests (Vercel uses pyproject.toml + uv.lock)

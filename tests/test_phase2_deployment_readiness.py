@@ -101,7 +101,6 @@ class TestVercelBackendConfig(unittest.TestCase):
             if line.strip() and not line.strip().startswith("#")
         }
         for required_ignore in (
-            "frontend/",
             "tests/",
             "evaluation/",
             "screenshots/",
@@ -110,13 +109,22 @@ class TestVercelBackendConfig(unittest.TestCase):
             "app/.env",
             "requirements.txt",
             "requirements-lock.txt",
-            "package.json",
+            "/package.json",
+            "/package-lock.json",
         ):
             self.assertIn(required_ignore, ignore_lines)
-        self.assertNotIn("pyproject.toml", ignore_lines)
-        self.assertNotIn("uv.lock", ignore_lines)
-        self.assertNotIn("vector_db/", ignore_lines)
-        self.assertNotIn("documents/", ignore_lines)
+        for forbidden_ignore in (
+            "pyproject.toml",
+            "uv.lock",
+            "vector_db/",
+            "documents/",
+            "frontend/",
+            "package.json",
+            "package-lock.json",
+            "frontend/package.json",
+            "frontend/package-lock.json",
+        ):
+            self.assertNotIn(forbidden_ignore, ignore_lines)
 
         for asset in ("vector_db/documents.index", "vector_db/metadata.pkl"):
             self.assertTrue((PROJECT_ROOT / asset).is_file(), f"Missing FAISS asset: {asset}")
@@ -128,6 +136,72 @@ class TestVercelBackendConfig(unittest.TestCase):
                 check=False,
             )
             self.assertEqual(ls_proc.returncode, 0, msg=f"{asset} must be tracked by Git: {ls_proc.stderr}")
+
+    def test_vercelignore_allows_frontend_nextjs_files_only(self):
+        import fnmatch
+        from pathlib import PurePosixPath
+
+        rules = [
+            line.strip()
+            for line in (PROJECT_ROOT / ".vercelignore").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+
+        def is_ignored(rel_path: str) -> bool:
+            ignored = False
+            path = PurePosixPath(rel_path)
+            parts = path.parts
+            for raw_rule in rules:
+                negate = raw_rule.startswith("!")
+                pattern = raw_rule[1:] if negate else raw_rule
+                anchored = pattern.startswith("/")
+                dir_only = pattern.endswith("/")
+                pattern = pattern.strip("/")
+                if not pattern:
+                    continue
+
+                if anchored or "/" in pattern:
+                    # Match full path or directory prefix
+                    matched = fnmatch.fnmatch(rel_path, pattern) or any(
+                        fnmatch.fnmatch("/".join(parts[:i]), pattern)
+                        for i in range(1, len(parts) + (0 if dir_only else 1))
+                    )
+                elif dir_only:
+                    matched = any(fnmatch.fnmatch(part, pattern) for part in parts[:-1])
+                else:
+                    matched = any(fnmatch.fnmatch(part, pattern) for part in parts)
+
+                if matched:
+                    ignored = not negate
+            return ignored
+
+        for frontend_file in (
+            "frontend/package.json",
+            "frontend/package-lock.json",
+            "frontend/vercel.json",
+            "frontend/tsconfig.json",
+            "frontend/app/layout.tsx",
+            "frontend/app/page.tsx",
+        ):
+            self.assertTrue((PROJECT_ROOT / frontend_file).is_file(), f"Missing {frontend_file}")
+            self.assertFalse(is_ignored(frontend_file), f"{frontend_file} must not be excluded by .vercelignore")
+
+        for excluded_path in (
+            "package.json",
+            "package-lock.json",
+            "requirements.txt",
+            "requirements-lock.txt",
+            "tests/test_phase2_deployment_readiness.py",
+            ".env",
+            "app/.env",
+            "frontend/.env.local",
+        ):
+            self.assertTrue(is_ignored(excluded_path), f"{excluded_path} should remain excluded by .vercelignore")
+
+        root_vercel = json.loads((PROJECT_ROOT / "vercel.json").read_text(encoding="utf-8"))
+        frontend_vercel = json.loads((PROJECT_ROOT / "frontend" / "vercel.json").read_text(encoding="utf-8"))
+        self.assertIn("frontend/**", root_vercel["functions"]["app/main.py"]["excludeFiles"])
+        self.assertEqual(frontend_vercel.get("framework"), "nextjs")
 
 
 class TestHealthAndTransactionScopedPooling(unittest.TestCase):

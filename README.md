@@ -22,40 +22,28 @@ Authenticated users can explore the built-in e-commerce database or upload their
 
 ## Key Capabilities
 
-### 1. Date-Aware Text-to-SQL & AST Validation
-- Converts natural-language questions into PostgreSQL `SELECT` queries via a centralized Gemini client (`app/llm_client.py`, defaulting to `gemini-3.5-flash-lite`), alongside deterministic fast-path SQL templates (`app/sql_templates.py`) for common single-table queries.
-- Inspects live column metadata and actual PostgreSQL data types via `information_schema.columns` (`app/schema_inspector.py`, `app/schema_retriever.py`).
-- Generates native PostgreSQL date/timestamp operations (`EXTRACT`, `DATE_TRUNC`, `TO_CHAR`, date literals) and blocks unsafe numeric casts or `SUBSTR` slicing on native `date` / `timestamp` columns.
-- Validates every generated query against a PostgreSQL Abstract Syntax Tree using `pglast` (`app/sql_validator.py`) before execution, enforcing single `SELECT` / `WITH` queries, blocking dangerous system functions, and verifying table/alias references.
-- Executes queries inside transaction-scoped read-only connections (`SET TRANSACTION READ ONLY`) with a 10-second `statement_timeout`, a 1,000-row fetch cap, and a restricted `ai_analyst_readonly` PostgreSQL role.
+### 1. Natural Language to SQL Analytics
+- Converts business questions into PostgreSQL queries using Google Gemini.
+- Uses schema-aware query generation with PostgreSQL AST validation.
+- Executes queries with read-only database permissions, statement timeouts, and row limits.
+- Generates data-backed insights and interactive visualizations.
 
-### 2. Dynamic CSV Upload & Column-Wide Date Inference
-- Streams and ingests user CSV files (up to 10 MB, 100,000 rows, and 100 columns) into dedicated tables in PostgreSQL's `uploaded` schema (`app/csv_importer.py`).
-- Uses a consistent two-pass architecture: Pass 1 infers PostgreSQL column types across the full column; Pass 2 parses and batch-inserts values using the exact inferred format rules.
-- Supports ISO and named date formats (`YYYY-MM-DD`, `YYYY/MM/DD`, `DD-Mon-YYYY`, `DD Mon YYYY`, `Mon DD, YYYY`), timestamps, and whole-column-disambiguated slash/dash formats (`MM/DD/YYYY`, `DD/MM/YYYY`, `MM-DD-YYYY`, `DD-MM-YYYY`).
-- Keeps genuinely ambiguous or conflicting date columns safely as `TEXT` instead of guessing, and preserves leading-zero identifiers (such as ZIP codes, SKUs, and phone numbers) as `TEXT`.
+### 2. Intelligent Data Ingestion
+- Upload CSV datasets and automatically create queryable PostgreSQL tables.
+- Infers column types and date formats across entire columns.
+- Preserves identifiers such as ZIP codes and SKUs while safely handling ambiguous dates.
+- Supports datasets up to 100,000 rows and 10 MB per upload.
 
-### 3. Retrieval-Augmented Generation (RAG) with Lazy Embeddings
-- Uses a pre-built FAISS vector index (`vector_db/documents.index`, `vector_db/metadata.pkl`) generated from business policy documents (`documents/`: payment, return, seller, and shipping policies) with `all-MiniLM-L6-v2` embeddings (`app/document_loader.py`, `app/vector_store.py`).
-- Uses thread-safe lazy loading for `SentenceTransformer` so PyTorch and embedding weights are loaded only when document embeddings are needed, keeping auth, dataset listing, and SQL-only paths lightweight.
-- Filters retrieved chunks by relevance threshold (`0.30`) and groups top-scoring policy documents before grounded Gemini answer synthesis and token streaming (`app/rag_answer.py`).
+### 3. Document Intelligence with RAG
+- Retrieves relevant information from business policy documents using FAISS vector search.
+- Uses `all-MiniLM-L6-v2` embeddings and Google Gemini to generate context-grounded answers.
+- Streams responses in real time, with lazy-loaded embedding models to reduce unnecessary resource usage.
 
-### 4. Intelligent Query Routing & Hybrid Synthesis
-The intent router (`app/intent_router.py`) uses fast rule-based keyword classification with a structured Gemini JSON fallback to classify every question into one of four routes:
-
-| Intent | Processing Pipeline |
-|---|---|
-| `DATA` | Schema retrieval, SQL generation/validation, read-only PostgreSQL execution, Plotly chart & grounded insight generation |
-| `DOCUMENT` | Lazy `all-MiniLM-L6-v2` query encoding, FAISS similarity search, grounded policy answer generation |
-| `HYBRID` | Gemini question decomposition (`app/hybrid_decomposer.py`) into parallel `DATA` and `DOCUMENT` sub-questions followed by unified synthesis (`app/hybrid_answer.py`) |
-| `AMBIGUOUS` | Prompts the user for clarification when intent or target table is unclear |
-
-### 5. Interactive Workspace, Auth & Multi-User Isolation
-- **Authentication & CSRF Protection (`app/auth.py`):** Email/password registration and login using `scrypt` password hashing, signed HTTP-only access cookies, SHA-256 hashed refresh token rotation in `app_auth.user_sessions`, and `X-CSRF-Token` validation.
-- **PostgreSQL Row-Level Security (RLS):** Scopes uploaded datasets per user via `app_auth.datasets` ownership metadata and transaction-local `app.current_user_id` / `app.current_user_role` RLS context (`app/datasets_store.py`, `app/sql_executor.py`).
-- **Four Interactive Views (`frontend/app/page.tsx`):** `Overview` (KPIs, dataset summaries, charts), `AI Analyst` (conversational SSE streaming, SQL inspection, insights), `Data Explorer` (schema, column stats, and sample records), and `Business Insights` (trend and category breakdowns).
-
----
+### 4. Hybrid Analytics & Multi-User Workspace
+- Routes questions across structured data, business documents, and hybrid analytical queries.
+- Combines database results with policy context to answer questions requiring both quantitative and textual information.
+- Provides an interactive workspace with Overview, AI Analyst, Data Explorer, and Business Insights views.
+- Implements authentication, CSRF protection, and PostgreSQL Row-Level Security for uploaded dataset isolation.
 
 ## System Architecture
 
@@ -91,16 +79,6 @@ flowchart TD
     Clarify --> Stream
 ```
 
-### Request Lifecycle
-
-1. The user signs in and submits a natural-language question or CSV upload from the Next.js interface (`https://datrix-alpha.vercel.app`).
-2. Next.js server routes (`frontend/app/api/[...path]/route.ts`) proxy requests, cookies, CSRF tokens, and SSE streams to the FastAPI backend.
-3. For `/query` and `/query/stream`, `classify_intent_detailed()` routes the question to `DATA`, `DOCUMENT`, `HYBRID`, or `AMBIGUOUS`.
-4. `DATA` queries retrieve authorized schema context, generate SQL via fast templates or Gemini, validate the AST with `pglast`, execute against Neon PostgreSQL under `ai_analyst_readonly` with RLS context, and generate grounded insights validated against returned numeric facts (`app/insight_generator.py`). On `POST /query/stream`, SQL results and Plotly chart metadata are sent first, followed by the validated insight text once numeric guardrail checks pass.
-5. `DOCUMENT` queries lazily load `all-MiniLM-L6-v2`, search the pre-built FAISS index, and stream grounded answers token-by-token from Gemini.
-6. `HYBRID` queries decompose the question into `data_question` and `document_question`, execute the database query (`app/data_pipeline.py`) and document retrieval (`app/rag_answer.py`) branches concurrently, and stream a unified Gemini synthesis.
-
----
 
 ## Technology Stack
 

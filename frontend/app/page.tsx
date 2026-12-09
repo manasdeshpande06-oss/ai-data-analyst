@@ -41,6 +41,7 @@ import {
   askAnalystStream,
   AuthRequiredError,
   type AuthUser,
+  BackendUnavailableError,
   checkHealth,
   type DashboardDataset,
   type DatasetOverviewResponse,
@@ -151,37 +152,71 @@ function getTableData(result: any) {
   };
 }
 
+function toFiniteNumber(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "" || typeof raw === "boolean") {
+    return null;
+  }
+  const cleaned = typeof raw === "string" ? raw.replaceAll(",", "").trim() : raw;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
 function normalizeChartRows(data: any) {
   const rows = getRows(data);
 
-  return rows.map((item: any) => {
-    if (Array.isArray(item)) {
-      return {
-        label: String(item[0] ?? ""),
-        value: Number(item[1] ?? 0),
-      };
-    }
+  return rows
+    .map((item: any) => {
+      if (Array.isArray(item)) {
+        const val = toFiniteNumber(item[1]);
+        if (val === null) return null;
+        return {
+          label: String(item[0] ?? "Unknown"),
+          value: val,
+        };
+      }
+      if (!item || typeof item !== "object") return null;
 
-    return {
-      label: String(
+      const preferredLabel =
         item.month ??
-          item.date ??
-          item.product_name ??
-          item.name ??
-          item.label ??
-          ""
-      ),
-      value: Number(
+        item.date ??
+        item.product_name ??
+        item.name ??
+        item.label ??
+        item.category ??
+        item.status;
+
+      const label =
+        preferredLabel !== undefined && preferredLabel !== null && String(preferredLabel).trim() !== ""
+          ? String(preferredLabel)
+          : String(
+              Object.values(item).find((v) => typeof v === "string" && v.trim() !== "") ?? ""
+            );
+
+      const preferredValue =
         item.revenue ??
-          item.total_revenue ??
-          item.quantity ??
-          item.orders ??
-          item.count ??
-          item.value ??
-          0
-      ),
-    };
-  });
+        item.total_revenue ??
+        item.quantity ??
+        item.orders ??
+        item.order_count ??
+        item.count ??
+        item.value;
+
+      let value = toFiniteNumber(preferredValue);
+      if (value === null) {
+        for (const [k, v] of Object.entries(item)) {
+          if (k === "count" || k === "month_sort" || k === "sort_key") continue;
+          const candidate = toFiniteNumber(v);
+          if (candidate !== null) {
+            value = candidate;
+            break;
+          }
+        }
+      }
+
+      if (!label || value === null) return null;
+      return { label, value };
+    })
+    .filter((row): row is { label: string; value: number } => row !== null);
 }
 
 function Panel({
@@ -415,6 +450,8 @@ export default function Home() {
   const [insightsLoading, setInsightsLoading] = useState<boolean>(false);
 
   const [dashboardError, setDashboardError] = useState("");
+  const [sectionErrors, setSectionErrors] = useState<Record<string, string>>({});
+  const [authConnectionError, setAuthConnectionError] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
   const [explorerQuestion, setExplorerQuestion] = useState("");
@@ -436,6 +473,7 @@ export default function Home() {
   );
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const dashboardReqRef = useRef(0);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   const today = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
@@ -496,23 +534,25 @@ export default function Home() {
 
       setRefreshing(true);
       setDashboardError("");
+      setSectionErrors({});
 
-      const health = await checkHealth();
+      const [healthResult, datasetsSettled] = await Promise.allSettled([
+        checkHealth(),
+        getDashboardDatasets(),
+      ]);
       if (dashboardReqRef.current !== reqId) return;
-      setOnline(health);
 
-      if (!health) {
-        setDashboardError(
-          "Connect your FastAPI service at " +
-            API_URL +
-            " to load dashboard metrics."
-        );
-        setRefreshing(false);
+      const healthOk =
+        healthResult.status === "fulfilled" && Boolean(healthResult.value);
+
+      if (datasetsSettled.status === "rejected" && datasetsSettled.reason instanceof AuthRequiredError) {
+        router.replace("/login");
         return;
       }
 
-      const datasetsResult = await getDashboardDatasets().catch(() => null);
-      if (dashboardReqRef.current !== reqId) return;
+      const datasetsResult =
+        datasetsSettled.status === "fulfilled" ? datasetsSettled.value : null;
+
       if (datasetsResult?.datasets) {
         setDatasets(datasetsResult.datasets);
         setUploadedDatasets(
@@ -528,6 +568,14 @@ export default function Home() {
       }
 
       if (!targetDataset) {
+        setOnline(healthOk || datasetsSettled.status === "fulfilled");
+        if (!healthOk && datasetsSettled.status === "rejected") {
+          setDashboardError(
+            datasetsSettled.reason instanceof Error
+              ? datasetsSettled.reason.message
+              : "Backend service is temporarily unavailable."
+          );
+        }
         setSummary(null);
         setRevenue(null);
         setProducts(null);
@@ -541,42 +589,42 @@ export default function Home() {
       }
 
       if (targetDataset !== "ecommerce") {
+        let overviewOk = false;
         try {
-          const [overviewRes, summaryRes, trendRes, topRes, orderRes, refundRes] =
-            await Promise.allSettled([
-              getDatasetOverview(targetDataset),
-              getDashboardSummary(targetDataset),
-              getRevenueTrend(targetDataset),
-              getTopProducts(targetDataset),
-              getOrderAnalytics(targetDataset),
-              getRefundAnalytics(targetDataset),
-            ]);
-
+          const overviewRes = await getDatasetOverview(targetDataset);
           if (dashboardReqRef.current !== reqId) return;
-
-          if (overviewRes.status === "fulfilled") {
-            setDatasetOverview(overviewRes.value);
-          } else {
-            setDatasetOverview(null);
-            setDashboardError(
-              "Unable to load overview for dataset '" + targetDataset + "'."
-            );
+          overviewOk = true;
+          setDatasetOverview(overviewRes);
+          setSectionErrors(overviewRes.section_errors || {});
+        } catch (err) {
+          if (dashboardReqRef.current !== reqId) return;
+          if (err instanceof AuthRequiredError) {
+            router.replace("/login");
+            return;
           }
-
-          setSummary(
-            summaryRes.status === "fulfilled" ? summaryRes.value : null
-          );
-          setRevenue(trendRes.status === "fulfilled" ? trendRes.value : null);
-          setProducts(topRes.status === "fulfilled" ? topRes.value : null);
-          setOrders(orderRes.status === "fulfilled" ? orderRes.value : null);
-          setRefunds(refundRes.status === "fulfilled" ? refundRes.value : null);
+          setDatasetOverview(null);
+          const detail =
+            err instanceof Error
+              ? err.message
+              : `Unable to load overview for dataset '${targetDataset}'.`;
+          setDashboardError(detail);
         } finally {
           if (dashboardReqRef.current === reqId) {
+            setOnline(healthOk || overviewOk || datasetsSettled.status === "fulfilled");
+            setSummary(null);
+            setRevenue(null);
+            setProducts(null);
+            setOrders(null);
+            setRefunds(null);
             setLastUpdated(new Date().toLocaleTimeString());
             setRefreshing(false);
           }
         }
-        loadInsights(targetDataset, reqId);
+        if (overviewOk) {
+          loadInsights(targetDataset, reqId);
+        } else {
+          setDatasetInsights("");
+        }
         return;
       }
 
@@ -586,10 +634,16 @@ export default function Home() {
         getTopProducts("ecommerce"),
         getOrderAnalytics("ecommerce"),
         getRefundAnalytics("ecommerce"),
-        getDatasetOverview("ecommerce"),
       ]);
 
       if (dashboardReqRef.current !== reqId) return;
+
+      for (const res of results) {
+        if (res.status === "rejected" && res.reason instanceof AuthRequiredError) {
+          router.replace("/login");
+          return;
+        }
+      }
 
       const [
         summaryResult,
@@ -597,8 +651,21 @@ export default function Home() {
         productsResult,
         ordersResult,
         refundsResult,
-        overviewResult,
       ] = results;
+
+      const nextErrors: Record<string, string> = {};
+      const errMsg = (r: PromiseSettledResult<unknown>, label: string) =>
+        r.status === "rejected"
+          ? r.reason instanceof Error
+            ? r.reason.message
+            : `Unable to load ${label}.`
+          : "";
+
+      if (summaryResult.status === "rejected") nextErrors.summary = errMsg(summaryResult, "KPI summary");
+      if (revenueResult.status === "rejected") nextErrors.revenue = errMsg(revenueResult, "revenue trend");
+      if (productsResult.status === "rejected") nextErrors.products = errMsg(productsResult, "top products");
+      if (ordersResult.status === "rejected") nextErrors.orders = errMsg(ordersResult, "order analytics");
+      if (refundsResult.status === "rejected") nextErrors.refunds = errMsg(refundsResult, "refund analytics");
 
       setSummary(
         summaryResult.status === "fulfilled" ? summaryResult.value : null
@@ -615,17 +682,20 @@ export default function Home() {
       setRefunds(
         refundsResult.status === "fulfilled" ? refundsResult.value : null
       );
-      setDatasetOverview(
-        overviewResult.status === "fulfilled" ? overviewResult.value : null
-      );
+      setDatasetOverview(null);
+      setSectionErrors(nextErrors);
 
-      const anyEndpointFailed = results
-        .slice(0, 5)
-        .some((item) => item.status === "rejected");
+      const anySucceeded = results.some((item) => item.status === "fulfilled");
+      const allFailed = results.every((item) => item.status === "rejected");
+      setOnline(healthOk || anySucceeded || datasetsSettled.status === "fulfilled");
 
-      if (anyEndpointFailed) {
+      if (allFailed) {
         setDashboardError(
-          "Some dashboard endpoints are unavailable. Datrix can still use the existing /query endpoint."
+          nextErrors.summary || "Unable to load dashboard metrics from the backend service."
+        );
+      } else if (Object.keys(nextErrors).length > 0) {
+        setDashboardError(
+          "Some dashboard sections could not be loaded. Available metrics and charts are shown below."
         );
       }
 
@@ -633,11 +703,12 @@ export default function Home() {
       setRefreshing(false);
       loadInsights("ecommerce", reqId);
     },
-    [activeDataset, loadInsights]
+    [activeDataset, loadInsights, router]
   );
 
   useEffect(() => {
     let active = true;
+    setAuthConnectionError("");
     getCurrentUser()
       .then((user) => {
         if (!active) return;
@@ -648,11 +719,18 @@ export default function Home() {
         setCurrentUser(user);
         setAuthChecking(false);
       })
-      .catch(() => {
-        if (active) router.replace("/login");
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof BackendUnavailableError) {
+          setAuthConnectionError(err.message);
+          setAuthChecking(false);
+          return;
+        }
+        router.replace("/login");
       });
     return () => {
       active = false;
+      streamAbortRef.current?.abort();
     };
   }, [router]);
 
@@ -785,6 +863,10 @@ export default function Home() {
 
     try {
       if (mode === "chat") {
+        streamAbortRef.current?.abort();
+        const controller = new AbortController();
+        streamAbortRef.current = controller;
+
         const updateLastAssistant = (updater: (prev: Message) => Message) => {
           setMessages((current) => {
             const next = [...current];
@@ -862,7 +944,7 @@ export default function Home() {
               data: finalResponse,
             }));
           },
-        });
+        }, controller.signal);
       } else {
         const response = await askAnalyst(clean, activeDataset || undefined);
         setExplorerResult(response);
@@ -870,6 +952,9 @@ export default function Home() {
     } catch (error) {
       if (error instanceof AuthRequiredError) {
         router.replace("/login");
+        return;
+      }
+      if (error instanceof DOMException && error.name === "AbortError") {
         return;
       }
       const message =
@@ -882,8 +967,17 @@ export default function Home() {
           const next = [...current];
           const lastIdx = next.length - 1;
           const prevMsg = lastIdx >= 0 ? next[lastIdx] : undefined;
-          if (prevMsg && prevMsg.role === "assistant" && !prevMsg.data?.intent) {
-            next[lastIdx] = { role: "assistant", error: message };
+          if (prevMsg && prevMsg.role === "assistant") {
+            const hasPartialContent = Boolean(
+              prevMsg.data?.intent &&
+                (prevMsg.data?.answer ||
+                  prevMsg.data?.result?.sql ||
+                  prevMsg.data?.result?.rows ||
+                  prevMsg.data?.result?.final_answer)
+            );
+            next[lastIdx] = hasPartialContent
+              ? { role: "assistant", data: prevMsg.data, error: message }
+              : { role: "assistant", error: message };
             return next;
           }
           return [...current, { role: "assistant", error: message }];
@@ -903,6 +997,8 @@ export default function Home() {
 
   const revenueRows = normalizeChartRows(revenue);
   const productRows = normalizeChartRows(products);
+  const uploadedTrendRows = normalizeChartRows(datasetOverview?.trend?.rows);
+  const uploadedPrimaryRows = normalizeChartRows(datasetOverview?.primary_chart?.rows);
 
   const revenueValue = getMetric(summary, [
     "total_revenue",
@@ -999,7 +1095,34 @@ export default function Home() {
   const isUploadedActive = Boolean(activeDataset && activeDataset !== "ecommerce");
   const isDemoActive = activeDataset === "ecommerce";
 
-  if (authChecking || !currentUser) {
+  if (authChecking) {
+    return (
+      <div className="auth-loading-shell">
+        Loading workspace...
+      </div>
+    );
+  }
+
+  if (authConnectionError && !currentUser) {
+    return (
+      <div className="auth-loading-shell" style={{ flexDirection: "column", gap: 14, padding: 24, textAlign: "center" }}>
+        <div className="error-state" style={{ maxWidth: 460 }}>
+          <strong>Unable to verify your workspace session</strong>
+          <p style={{ margin: "6px 0 0" }}>{authConnectionError}</p>
+        </div>
+        <button
+          type="button"
+          className="button button-primary"
+          onClick={() => window.location.reload()}
+        >
+          <RefreshCw size={15} />
+          Retry connection
+        </button>
+      </div>
+    );
+  }
+
+  if (!currentUser) {
     return (
       <div className="auth-loading-shell">
         Loading workspace...
@@ -1551,10 +1674,14 @@ export default function Home() {
                         }
                         subtitle={datasetOverview?.trend?.subtitle}
                       >
-                        {datasetOverview?.trend?.rows?.length ? (
+                        {sectionErrors.trend ? (
+                          <div className="error-state" style={{ marginTop: 14 }}>
+                            {sectionErrors.trend}
+                          </div>
+                        ) : uploadedTrendRows.length ? (
                           <div className="chart-wrap">
-                            <ResponsiveContainer width="100%" height="100%">
-                              <AreaChart data={datasetOverview.trend.rows}>
+                            <ResponsiveContainer width="100%" height={275} minWidth={0}>
+                              <AreaChart data={uploadedTrendRows}>
                                 <defs>
                                   <linearGradient
                                     id="uploadedTrendFill"
@@ -1624,11 +1751,15 @@ export default function Home() {
                         }
                         subtitle={datasetOverview?.primary_chart?.subtitle}
                       >
-                        {datasetOverview?.primary_chart?.rows?.length ? (
+                        {sectionErrors.primary_chart ? (
+                          <div className="error-state" style={{ marginTop: 14 }}>
+                            {sectionErrors.primary_chart}
+                          </div>
+                        ) : uploadedPrimaryRows.length ? (
                           <div className="chart-wrap">
-                            <ResponsiveContainer width="100%" height="100%">
+                            <ResponsiveContainer width="100%" height={275} minWidth={0}>
                               <BarChart
-                                data={datasetOverview.primary_chart.rows}
+                                data={uploadedPrimaryRows}
                                 layout="vertical"
                                 margin={{
                                   left: 5,
@@ -1653,6 +1784,10 @@ export default function Home() {
                                   dataKey="label"
                                   width={115}
                                   tick={{ fill: "#68655e", fontSize: 10 }}
+                                  tickFormatter={(v) => {
+                                    const s = String(v ?? "");
+                                    return s.length > 18 ? `${s.slice(0, 17)}…` : s;
+                                  }}
                                   axisLine={false}
                                   tickLine={false}
                                 />
@@ -1809,11 +1944,16 @@ export default function Home() {
                   title="Revenue over time"
                   subtitle="Monthly revenue performance"
                 >
-                  {revenueRows.length ? (
+                  {sectionErrors.revenue ? (
+                    <div className="error-state" style={{ marginTop: 14 }}>
+                      {sectionErrors.revenue}
+                    </div>
+                  ) : revenueRows.length ? (
                     <div className="chart-wrap">
                       <ResponsiveContainer
                         width="100%"
-                        height="100%"
+                        height={275}
+                        minWidth={0}
                       >
                         <AreaChart data={revenueRows}>
                           <defs>
@@ -1893,11 +2033,16 @@ export default function Home() {
                   title="Revenue by product"
                   subtitle="Top products by total revenue"
                 >
-                  {productRows.length ? (
+                  {sectionErrors.products ? (
+                    <div className="error-state" style={{ marginTop: 14 }}>
+                      {sectionErrors.products}
+                    </div>
+                  ) : productRows.length ? (
                     <div className="chart-wrap">
                       <ResponsiveContainer
                         width="100%"
-                        height="100%"
+                        height={275}
+                        minWidth={0}
                       >
                         <BarChart
                           data={productRows}
@@ -1932,6 +2077,10 @@ export default function Home() {
                             tick={{
                               fill: "#68655e",
                               fontSize: 10,
+                            }}
+                            tickFormatter={(v) => {
+                              const s = String(v ?? "");
+                              return s.length > 18 ? `${s.slice(0, 17)}…` : s;
                             }}
                             axisLine={false}
                             tickLine={false}
@@ -1969,7 +2118,11 @@ export default function Home() {
                   title="Order performance"
                   subtitle="Order activity from available business data"
                 >
-                  {getRows(orders).length ? (
+                  {sectionErrors.orders ? (
+                    <div className="error-state" style={{ marginTop: 14 }}>
+                      {sectionErrors.orders}
+                    </div>
+                  ) : getRows(orders).length ? (
                     <ResultTable
                       columns={Object.keys(getRows(orders)[0])}
                       rows={getRows(orders).map((row: any) =>
@@ -1988,7 +2141,11 @@ export default function Home() {
                   title="Refund overview"
                   subtitle="Refund and return statistics"
                 >
-                  {getRows(refunds).length ? (
+                  {sectionErrors.refunds ? (
+                    <div className="error-state" style={{ marginTop: 14 }}>
+                      {sectionErrors.refunds}
+                    </div>
+                  ) : getRows(refunds).length ? (
                     <ResultTable
                       columns={Object.keys(getRows(refunds)[0])}
                       rows={getRows(refunds).map((row: any) =>
@@ -2051,7 +2208,11 @@ export default function Home() {
 
                 <button
                   className="button"
-                  onClick={() => setMessages([])}
+                  onClick={() => {
+                    streamAbortRef.current?.abort();
+                    setMessages([]);
+                    setLoading(false);
+                  }}
                 >
                   New conversation
                 </button>
@@ -2148,10 +2309,6 @@ export default function Home() {
                       <div className="user-bubble">
                         {message.content}
                       </div>
-                    ) : message.error ? (
-                      <div className="error-state">
-                        {message.error}
-                      </div>
                     ) : (
                       <>
                         {message.streamingPhase ? (
@@ -2162,6 +2319,11 @@ export default function Home() {
                         ) : null}
                         {message.data && (message.data.intent || message.data.answer || message.data.result || message.data.message) ? (
                           <AnswerView data={message.data} />
+                        ) : null}
+                        {message.error ? (
+                          <div className="error-state" style={message.data?.intent ? { marginTop: 10 } : undefined}>
+                            {message.error}
+                          </div>
                         ) : null}
                       </>
                     )}
@@ -2560,10 +2722,10 @@ export default function Home() {
                       title={datasetOverview?.trend?.title || "Trend overview"}
                       subtitle={datasetOverview?.trend?.subtitle}
                     >
-                      {datasetOverview?.trend?.rows?.length ? (
+                      {uploadedTrendRows.length ? (
                         <div className="chart-wrap">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart data={datasetOverview.trend.rows}>
+                          <ResponsiveContainer width="100%" height={275} minWidth={0}>
+                            <AreaChart data={uploadedTrendRows}>
                               <CartesianGrid stroke="#eeece6" vertical={false} />
                               <XAxis
                                 dataKey="label"
@@ -2603,11 +2765,11 @@ export default function Home() {
                       }
                       subtitle={datasetOverview?.primary_chart?.subtitle}
                     >
-                      {datasetOverview?.primary_chart?.rows?.length ? (
+                      {uploadedPrimaryRows.length ? (
                         <div className="chart-wrap">
-                          <ResponsiveContainer width="100%" height="100%">
+                          <ResponsiveContainer width="100%" height={275} minWidth={0}>
                             <BarChart
-                              data={datasetOverview.primary_chart.rows}
+                              data={uploadedPrimaryRows}
                               layout="vertical"
                               margin={{ left: 5, right: 12, top: 5, bottom: 5 }}
                             >
@@ -2627,6 +2789,10 @@ export default function Home() {
                                 dataKey="label"
                                 width={115}
                                 tick={{ fontSize: 10 }}
+                                tickFormatter={(v) => {
+                                  const s = String(v ?? "");
+                                  return s.length > 18 ? `${s.slice(0, 17)}…` : s;
+                                }}
                                 axisLine={false}
                                 tickLine={false}
                               />
@@ -2756,7 +2922,8 @@ export default function Home() {
                     <div className="chart-wrap">
                       <ResponsiveContainer
                         width="100%"
-                        height="100%"
+                        height={275}
+                        minWidth={0}
                       >
                         <AreaChart data={revenueRows}>
                           <CartesianGrid
@@ -2808,7 +2975,8 @@ export default function Home() {
                     <div className="chart-wrap">
                       <ResponsiveContainer
                         width="100%"
-                        height="100%"
+                        height={275}
+                        minWidth={0}
                       >
                         <BarChart
                           data={productRows}

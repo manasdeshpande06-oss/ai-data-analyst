@@ -1,7 +1,10 @@
 
 import json
+import logging
 import re
 from app.llm_client import LLMError, LLMResponseError, generate_json, get_gemini_model
+
+logger = logging.getLogger(__name__)
 
 
 # =========================================================
@@ -234,7 +237,8 @@ def _matches_uploaded_dataset(question, dataset=None, allowed_uploaded_tables=No
     try:
         from app.schema_inspector import inspect_database
         schema = inspect_database()
-    except Exception:
+    except Exception as exc:
+        logger.warning("Uploaded schema intent match skipped: %s", type(exc).__name__)
         return False
 
     q_lower = normalize_question(question)

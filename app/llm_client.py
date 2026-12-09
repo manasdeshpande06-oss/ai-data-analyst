@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import threading
+import time
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional, TypeVar
 
 from dotenv import load_dotenv
 from google import genai
@@ -22,7 +24,10 @@ load_dotenv(_PROJECT_ROOT / ".env", override=False)
 load_dotenv(_APP_DIR / ".env", override=False)
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MAX_RETRIES = 2
+DEFAULT_RETRY_BASE_SECONDS = 0.4
 
+_T = TypeVar("_T")
 _CLIENT_LOCK = threading.Lock()
 _CACHED_CLIENTS: dict[tuple[str, int], genai.Client] = {}
 
@@ -76,6 +81,48 @@ class LLMResponseError(LLMError):
 
     def __init__(self, detail: str = "Gemini returned an empty or malformed response."):
         super().__init__(detail, status_code=502)
+
+
+_RETRYABLE_ERRORS = (LLMRateLimitError, LLMTimeoutError, LLMNetworkError)
+
+
+def _retry_sleep(seconds: float) -> None:
+    """Sleep helper isolated for deterministic retry unit tests."""
+    time.sleep(seconds)
+
+
+def _compute_retry_delay(attempt: int, base_seconds: float = DEFAULT_RETRY_BASE_SECONDS) -> float:
+    return base_seconds * (2 ** attempt) + random.uniform(0.0, 0.15)
+
+
+def _call_with_retry(
+    operation: str,
+    fn: Callable[[], _T],
+    *,
+    max_retries: int = DEFAULT_MAX_RETRIES,
+) -> _T:
+    """Retry idempotent LLM calls on transient quota/timeout/network failures."""
+    last_exc: Optional[LLMError] = None
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except Exception as exc:
+            mapped = _map_exception(exc)
+            last_exc = mapped
+            if not isinstance(mapped, _RETRYABLE_ERRORS) or attempt >= max_retries:
+                raise mapped from exc
+            delay = _compute_retry_delay(attempt)
+            logger.warning(
+                "Retrying Gemini %s after %s (attempt %d/%d, delay=%.2fs)",
+                operation,
+                type(mapped).__name__,
+                attempt + 1,
+                max_retries + 1,
+                delay,
+            )
+            _retry_sleep(delay)
+    assert last_exc is not None
+    raise last_exc
 
 
 def get_gemini_api_key() -> str:
@@ -246,6 +293,7 @@ def generate_text(
     max_output_tokens: int = 220,
     timeout_seconds: float = 30.0,
     model: Optional[str] = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> str:
     """Generate a non-streaming text completion from Gemini."""
     client = _get_client(timeout_seconds=timeout_seconds)
@@ -256,20 +304,19 @@ def generate_text(
         max_output_tokens=max_output_tokens,
     )
 
-    try:
+    def _invoke() -> str:
         response = client.models.generate_content(
             model=target_model,
             contents=prompt,
             config=config,
         )
-    except Exception as exc:
-        raise _map_exception(exc) from exc
+        _check_blocked_prompt(response)
+        text = _extract_response_text(response).strip()
+        if not text:
+            raise LLMResponseError("Gemini returned an empty text response.")
+        return text
 
-    _check_blocked_prompt(response)
-    text = _extract_response_text(response).strip()
-    if not text:
-        raise LLMResponseError("Gemini returned an empty text response.")
-    return text
+    return _call_with_retry("generate_text", _invoke, max_retries=max_retries)
 
 
 def generate_json(
@@ -280,6 +327,7 @@ def generate_json(
     max_output_tokens: int = 160,
     timeout_seconds: float = 30.0,
     model: Optional[str] = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> dict[str, Any]:
     """Generate a JSON object response from Gemini and validate its structure."""
     client = _get_client(timeout_seconds=timeout_seconds)
@@ -291,35 +339,34 @@ def generate_json(
         response_mime_type="application/json",
     )
 
-    try:
+    def _invoke() -> dict[str, Any]:
         response = client.models.generate_content(
             model=target_model,
             contents=prompt,
             config=config,
         )
-    except Exception as exc:
-        raise _map_exception(exc) from exc
+        _check_blocked_prompt(response)
+        raw = strip_markdown_fences(_extract_response_text(response))
+        if not raw:
+            raise LLMResponseError("Gemini returned an empty JSON response.")
 
-    _check_blocked_prompt(response)
-    raw = strip_markdown_fences(_extract_response_text(response))
-    if not raw:
-        raise LLMResponseError("Gemini returned an empty JSON response.")
+        candidate = raw
+        if not candidate.startswith("{"):
+            start = candidate.find("{")
+            end = candidate.rfind("}")
+            if start != -1 and end > start:
+                candidate = candidate[start : end + 1]
 
-    candidate = raw
-    if not candidate.startswith("{"):
-        start = candidate.find("{")
-        end = candidate.rfind("}")
-        if start != -1 and end > start:
-            candidate = candidate[start : end + 1]
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError as exc:
+            raise LLMResponseError("Gemini returned malformed JSON.") from exc
 
-    try:
-        parsed = json.loads(candidate)
-    except json.JSONDecodeError as exc:
-        raise LLMResponseError("Gemini returned malformed JSON.") from exc
+        if not isinstance(parsed, dict):
+            raise LLMResponseError("Gemini JSON response must be an object.")
+        return parsed
 
-    if not isinstance(parsed, dict):
-        raise LLMResponseError("Gemini JSON response must be an object.")
-    return parsed
+    return _call_with_retry("generate_json", _invoke, max_retries=max_retries)
 
 
 def stream_text(
@@ -330,8 +377,9 @@ def stream_text(
     max_output_tokens: int = 220,
     timeout_seconds: float = 45.0,
     model: Optional[str] = None,
+    max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> Iterator[str]:
-    """Stream text delta chunks from Gemini for SSE endpoints."""
+    """Stream text delta chunks from Gemini, retrying only before any token is emitted."""
     client = _get_client(timeout_seconds=timeout_seconds)
     target_model = (model or "").strip() or get_gemini_model()
     config = _build_config(
@@ -340,22 +388,34 @@ def stream_text(
         max_output_tokens=max_output_tokens,
     )
 
-    emitted_any = False
-    try:
-        stream = client.models.generate_content_stream(
-            model=target_model,
-            contents=prompt,
-            config=config,
-        )
-        for chunk in stream:
-            _check_blocked_prompt(chunk)
-            token = _extract_response_text(chunk)
-            if token:
-                emitted_any = True
-                yield token
-    except Exception as exc:
-        raise _map_exception(exc) from exc
-
-    if not emitted_any:
-        raise LLMResponseError("Gemini returned an empty streaming response.")
+    for attempt in range(max_retries + 1):
+        emitted_any = False
+        try:
+            stream = client.models.generate_content_stream(
+                model=target_model,
+                contents=prompt,
+                config=config,
+            )
+            for chunk in stream:
+                _check_blocked_prompt(chunk)
+                token = _extract_response_text(chunk)
+                if token:
+                    emitted_any = True
+                    yield token
+            if not emitted_any:
+                raise LLMResponseError("Gemini returned an empty streaming response.")
+            return
+        except Exception as exc:
+            mapped = _map_exception(exc)
+            if emitted_any or not isinstance(mapped, _RETRYABLE_ERRORS) or attempt >= max_retries:
+                raise mapped from exc
+            delay = _compute_retry_delay(attempt)
+            logger.warning(
+                "Retrying Gemini stream_text before first token after %s (attempt %d/%d, delay=%.2fs)",
+                type(mapped).__name__,
+                attempt + 1,
+                max_retries + 1,
+                delay,
+            )
+            _retry_sleep(delay)
 

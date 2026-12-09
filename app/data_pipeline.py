@@ -1,6 +1,8 @@
 import logging
 import time
 
+import psycopg2
+
 from app.schema_retriever import select_tables_with_ambiguity_check
 from app.sql_generator import generate_sql, correct_sql
 from app.sql_validator import validate_sql
@@ -9,6 +11,7 @@ from app.sql_executor import (
     validate_sql_against_database
 )
 
+logger = logging.getLogger(__name__)
 perf_logger = logging.getLogger("ai_analyst.perf")
 
 
@@ -24,11 +27,17 @@ def run_data_question(
     print("=" * 70)
 
     t_schema0 = time.perf_counter()
-    selection = select_tables_with_ambiguity_check(
-        question,
-        dataset=dataset,
-        allowed_uploaded_tables=allowed_uploaded_tables,
-    )
+    try:
+        selection = select_tables_with_ambiguity_check(
+            question,
+            dataset=dataset,
+            allowed_uploaded_tables=allowed_uploaded_tables,
+        )
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Schema selection failed (%s): %s", type(exc).__name__, exc)
+        return {
+            "error": "Database schema is temporarily unavailable. Please try again shortly."
+        }
     schema_ms = (time.perf_counter() - t_schema0) * 1000
 
     if selection.get("ambiguous"):
@@ -39,25 +48,36 @@ def run_data_question(
         }
 
     retrieved_schema = selection.get("tables") or {}
+    if not retrieved_schema:
+        return {
+            "error": selection.get("message")
+            or "No matching tables or columns were found for this question in the active dataset."
+        }
 
     allowed_sql_tables = None
-    if dataset == "ecommerce":
-        from app.schema_inspector import inspect_database
-        full_schema = inspect_database()
-        allowed_sql_tables = {
-            name for name, info in full_schema.items()
-            if not (name.startswith("uploaded_") or info.get("schema") == "uploaded")
+    try:
+        if dataset == "ecommerce":
+            from app.schema_inspector import inspect_database
+            full_schema = inspect_database()
+            allowed_sql_tables = {
+                name for name, info in full_schema.items()
+                if not (name.startswith("uploaded_") or info.get("schema") == "uploaded")
+            }
+        elif dataset:
+            allowed_sql_tables = {dataset}
+        elif allowed_uploaded_tables is not None:
+            from app.schema_inspector import inspect_database
+            full_schema = inspect_database()
+            public_names = {
+                name for name, info in full_schema.items()
+                if not (name.startswith("uploaded_") or info.get("schema") == "uploaded")
+            }
+            allowed_sql_tables = public_names | set(allowed_uploaded_tables)
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Allowed table lookup failed (%s): %s", type(exc).__name__, exc)
+        return {
+            "error": "Database schema is temporarily unavailable. Please try again shortly."
         }
-    elif dataset:
-        allowed_sql_tables = {dataset}
-    elif allowed_uploaded_tables is not None:
-        from app.schema_inspector import inspect_database
-        full_schema = inspect_database()
-        public_names = {
-            name for name, info in full_schema.items()
-            if not (name.startswith("uploaded_") or info.get("schema") == "uploaded")
-        }
-        allowed_sql_tables = public_names | set(allowed_uploaded_tables)
 
     # 1. Generate SQL
     print("\n[1] Generating SQL...")

@@ -39,6 +39,15 @@ _CACHED_CHUNKS = None
 _CACHED_MTIMES = None
 
 
+class VectorStoreError(RuntimeError):
+    """Domain error raised when vector index or embedding model cannot be loaded."""
+
+    def __init__(self, detail: str, status_code: int = 503):
+        super().__init__(detail)
+        self.detail = detail
+        self.status_code = status_code
+
+
 def _is_vercel_environment() -> bool:
     return bool(
         (os.getenv("VERCEL") or "").strip()
@@ -73,6 +82,14 @@ def _is_offline_mode() -> bool:
     return False
 
 
+def resolve_hf_token() -> str | None:
+    """Read optional HF_TOKEN from environment without exposing or requiring it."""
+    token = (os.getenv("HF_TOKEN") or "").strip()
+    if not token or token.lower().startswith(("your_", "replace_", "<your", "changeme")):
+        return None
+    return token
+
+
 def _get_sentence_transformer_cls():
     global SentenceTransformer
     if SentenceTransformer is None:
@@ -101,18 +118,26 @@ def _load_embedding_model():
             return _EMBEDDING_MODEL
         except Exception as local_exc:
             if _is_offline_mode():
-                raise RuntimeError(
+                raise VectorStoreError(
                     f"Embedding model '{MODEL_NAME}' is not available in local cache '{cache_dir}' "
                     f"while offline mode is enabled ({type(local_exc).__name__})."
                 ) from local_exc
 
+        hf_token = resolve_hf_token()
         try:
-            _EMBEDDING_MODEL = model_cls(MODEL_NAME)
+            _EMBEDDING_MODEL = (
+                model_cls(MODEL_NAME, token=hf_token)
+                if hf_token
+                else model_cls(MODEL_NAME)
+            )
             return _EMBEDDING_MODEL
         except Exception as remote_exc:
-            raise RuntimeError(
+            safe_detail = str(remote_exc)
+            if hf_token:
+                safe_detail = safe_detail.replace(hf_token, "[REDACTED]")
+            raise VectorStoreError(
                 f"Failed to load embedding model '{MODEL_NAME}' using cache '{cache_dir}': "
-                f"{type(remote_exc).__name__}: {remote_exc}"
+                f"{type(remote_exc).__name__}: {safe_detail}"
             ) from remote_exc
 
 

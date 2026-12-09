@@ -1,8 +1,11 @@
 
+import logging
 import os
 
 import psycopg2
 from app.schema_inspector import get_connection, get_readonly_db_config
+
+logger = logging.getLogger(__name__)
 
 
 # Database configuration (kept for backward compatibility, sourced from env vars)
@@ -61,8 +64,18 @@ def execute_sql(sql, user_context=None):
             "rows": rows
         }
 
+    except psycopg2.errors.QueryCanceled:
+        logger.warning("SQL query timed out after 10s")
+        return {
+            "error": "Query timed out after 10 seconds. Please narrow your question or date range."
+        }
+    except (psycopg2.OperationalError, psycopg2.InterfaceError) as e:
+        logger.error("Read-only DB connection failed during SQL execution: %s", type(e).__name__)
+        return {
+            "error": "Database connection is temporarily unavailable. Please try again shortly."
+        }
     except Exception as e:
-
+        logger.warning("SQL execution failed (%s): %s", type(e).__name__, e)
         return {
             "error": str(e)
         }

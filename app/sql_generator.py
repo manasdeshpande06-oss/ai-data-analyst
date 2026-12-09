@@ -127,9 +127,9 @@ def generate_sql(question, dataset=None, retrieved_schema=None):
             return fast_sql
         prompt = _build_uploaded_sql_prompt(question, schema_text)
         sql = strip_markdown_fences(
-            generate_text(prompt, temperature=0.0, max_output_tokens=200)
+            generate_text(prompt, temperature=0.0, max_output_tokens=450)
         )
-        return sql
+        return sql or None
 
     prompt = f"""
 You are an expert PostgreSQL SQL generator
@@ -434,9 +434,9 @@ SQL:
 """
 
     sql = strip_markdown_fences(
-        generate_text(prompt, temperature=0.0, max_output_tokens=220)
+        generate_text(prompt, temperature=0.0, max_output_tokens=450)
     )
-    return sql
+    return sql or None
 
 
 def correct_sql(question, failed_sql, error_message, dataset=None, retrieved_schema=None):
@@ -540,9 +540,9 @@ CORRECTED SQL:
 """
 
     sql = strip_markdown_fences(
-        generate_text(prompt, temperature=0.0, max_output_tokens=220)
+        generate_text(prompt, temperature=0.0, max_output_tokens=450)
     )
-    return sql
+    return sql or None
 
 
 if __name__ == "__main__":

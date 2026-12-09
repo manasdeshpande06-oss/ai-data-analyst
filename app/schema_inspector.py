@@ -1,3 +1,4 @@
+import logging
 import os
 import threading
 import time
@@ -8,6 +9,8 @@ import psycopg2
 from dotenv import load_dotenv
 from psycopg2 import pool as pg_pool
 from psycopg2 import sql
+
+logger = logging.getLogger(__name__)
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _APP_DIR = Path(__file__).resolve().parent
@@ -157,11 +160,32 @@ def _prepare_readonly_connection(conn) -> None:
 
 def get_connection():
     """Obtain a live, strictly read-only PostgreSQL connection from the pool."""
-    conn_pool = _get_pool()
+    conn_pool = None
+    for pool_attempt in range(2):
+        try:
+            conn_pool = _get_pool()
+            break
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+            if pool_attempt == 1:
+                raise
+            logger.warning("Read-only DB pool init failed (%s), retrying once", type(exc).__name__)
+            time.sleep(0.25)
+
     max_attempts = max(2, getattr(conn_pool, "maxconn", 8) + 1)
+    last_exc = None
 
     for attempt in range(max_attempts):
-        conn = conn_pool.getconn()
+        try:
+            conn = conn_pool.getconn()
+        except pg_pool.PoolError as exc:
+            last_exc = exc
+            if attempt == max_attempts - 1:
+                raise psycopg2.OperationalError(
+                    "Database connection pool is busy. Please try again shortly."
+                ) from exc
+            time.sleep(min(0.2, 0.04 * (attempt + 1)))
+            continue
+
         if conn.closed:
             try:
                 conn_pool.putconn(conn, close=True)
@@ -172,13 +196,15 @@ def get_connection():
         try:
             _prepare_readonly_connection(conn)
             return _PooledConnectionWrapper(conn_pool, conn)
-        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+            last_exc = exc
             try:
                 conn_pool.putconn(conn, close=True)
             except Exception:
                 pass
             if attempt == max_attempts - 1:
                 raise
+            time.sleep(0.1)
         except Exception:
             try:
                 conn_pool.putconn(conn, close=True)
@@ -186,6 +212,8 @@ def get_connection():
                 pass
             raise
 
+    if last_exc is not None:
+        raise last_exc
     raise psycopg2.OperationalError(
         "Unable to obtain an active read-only PostgreSQL connection from pool."
     )
@@ -302,6 +330,7 @@ def _inspect_database_uncached():
     cursor = connection.cursor()
 
     try:
+        cursor.execute("SET LOCAL statement_timeout = '10s'")
         tables = get_tables_with_schemas(cursor)
         if not tables:
             return {}

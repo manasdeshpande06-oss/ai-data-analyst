@@ -6,9 +6,11 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -18,9 +20,12 @@ from typing import Any, Optional
 import psycopg2
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from psycopg2 import pool as pg_pool
 from pydantic import BaseModel, Field
 
 from app.schema_inspector import get_db_connect_timeout, resolve_db_sslmode
+
+logger = logging.getLogger(__name__)
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _APP_DIR = Path(__file__).resolve().parent
@@ -76,9 +81,135 @@ def get_auth_db_config() -> dict[str, Any]:
     return config
 
 
+_AUTH_POOL_LOCK = threading.Lock()
+_AUTH_POOL: Optional[pg_pool.ThreadedConnectionPool] = None
+_AUTH_POOL_KEY: Optional[tuple[Any, ...]] = None
+
+
+class _AuthPooledConnectionWrapper:
+    """Wrap a pooled auth psycopg2 connection so .close() resets and returns it safely."""
+
+    def __init__(self, conn_pool, conn):
+        self._pool = conn_pool
+        self._conn = conn
+        self._closed = False
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def close(self):
+        if self._closed or self._conn is None:
+            return
+        self._closed = True
+        broken = bool(self._conn.closed)
+        try:
+            if not broken:
+                self._conn.rollback()
+        except Exception:
+            broken = True
+        try:
+            self._pool.putconn(self._conn, close=broken or bool(self._conn.closed))
+        except Exception:
+            pass
+        self._conn = None
+
+    def __del__(self):
+        self.close()
+
+
+def _get_auth_pool(config: dict[str, Any]) -> pg_pool.ThreadedConnectionPool:
+    global _AUTH_POOL, _AUTH_POOL_KEY
+    key = (
+        config.get("host"),
+        str(config.get("port")),
+        config.get("dbname"),
+        config.get("user"),
+        config.get("password"),
+        config.get("sslmode"),
+    )
+    if _AUTH_POOL is not None and _AUTH_POOL_KEY == key:
+        return _AUTH_POOL
+
+    with _AUTH_POOL_LOCK:
+        if _AUTH_POOL is not None and _AUTH_POOL_KEY == key:
+            return _AUTH_POOL
+        if _AUTH_POOL is not None:
+            try:
+                _AUTH_POOL.closeall()
+            except Exception:
+                pass
+            _AUTH_POOL = None
+        max_raw = (os.getenv("DB_AUTH_POOL_MAXCONN") or os.getenv("DB_POOL_MAXCONN") or "").strip()
+        maxconn = max(2, int(max_raw)) if max_raw.isdigit() else 6
+        _AUTH_POOL = pg_pool.ThreadedConnectionPool(minconn=0, maxconn=maxconn, **config)
+        _AUTH_POOL_KEY = key
+        return _AUTH_POOL
+
+
 def get_auth_connection():
-    """Return a transactional connection for app_auth metadata using ai_analyst_ingest."""
-    return psycopg2.connect(**get_auth_db_config())
+    """Return a pooled, liveness-checked connection for app_auth metadata."""
+    config = get_auth_db_config()
+    auth_pool = None
+    for attempt in range(2):
+        try:
+            auth_pool = _get_auth_pool(config)
+            break
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+            if attempt == 1:
+                raise
+            logger.warning("Auth DB pool init failed (%s), retrying once", type(exc).__name__)
+            time.sleep(0.25)
+
+    max_attempts = max(3, getattr(auth_pool, "maxconn", 6) + 2)
+    last_exc: Optional[Exception] = None
+    for attempt in range(max_attempts):
+        try:
+            conn = auth_pool.getconn()
+        except pg_pool.PoolError as exc:
+            last_exc = exc
+            if attempt == max_attempts - 1:
+                raise psycopg2.OperationalError(
+                    "Authentication database pool is busy. Please try again shortly."
+                ) from exc
+            time.sleep(min(0.2, 0.04 * (attempt + 1)))
+            continue
+
+        if conn.closed:
+            try:
+                auth_pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            continue
+
+        try:
+            if getattr(conn, "autocommit", False) is True:
+                conn.autocommit = False
+            conn.rollback()
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+            conn.rollback()
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = '10s'")
+            return _AuthPooledConnectionWrapper(auth_pool, conn)
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+            last_exc = exc
+            try:
+                auth_pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            if attempt == max_attempts - 1:
+                raise
+            time.sleep(0.1)
+        except Exception:
+            try:
+                auth_pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            raise
+
+    if last_exc is not None:
+        raise last_exc
+    raise psycopg2.OperationalError("Unable to obtain an active auth PostgreSQL connection.")
 
 
 def hash_password(password: str) -> str:
@@ -309,7 +440,15 @@ def get_current_user(request: Request) -> dict[str, Any]:
             detail="Session expired or invalid. Please sign in again.",
         )
 
-    conn = get_auth_connection()
+    try:
+        conn = get_auth_connection()
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Auth DB unavailable in get_current_user: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication database is temporarily unavailable. Please try again shortly.",
+        ) from exc
+
     try:
         with conn.cursor() as cursor:
             cursor.execute(
@@ -328,6 +467,12 @@ def get_current_user(request: Request) -> dict[str, Any]:
                 (claims["sid"], claims["sub"]),
             )
             row = cursor.fetchone()
+    except psycopg2.Error as exc:
+        logger.error("Auth session query failed: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is temporarily unavailable. Please try again shortly.",
+        ) from exc
     finally:
         conn.close()
 
@@ -395,7 +540,14 @@ def register_user(payload: RegisterRequest, response: Response):
     user_id = str(uuid.uuid4())
     pw_hash = hash_password(payload.password)
 
-    conn = get_auth_connection()
+    try:
+        conn = get_auth_connection()
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Auth DB unavailable during registration: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is temporarily unavailable. Please try again shortly.",
+        ) from exc
     try:
         with conn.cursor() as cursor:
             cursor.execute("SELECT 1 FROM app_auth.users WHERE email = %s LIMIT 1", (clean_email,))
@@ -445,7 +597,14 @@ def login_user(payload: LoginRequest, response: Response):
             detail="Email and password are required.",
         )
 
-    conn = get_auth_connection()
+    try:
+        conn = get_auth_connection()
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Auth DB unavailable during login: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is temporarily unavailable. Please try again shortly.",
+        ) from exc
     try:
         with conn.cursor() as cursor:
             cursor.execute(
@@ -505,7 +664,14 @@ def refresh_session(request: Request, response: Response):
         )
 
     refresh_hash = _hash_refresh_token(raw_refresh)
-    conn = get_auth_connection()
+    try:
+        conn = get_auth_connection()
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Auth DB unavailable during session refresh: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is temporarily unavailable. Please try again shortly.",
+        ) from exc
     try:
         with conn.cursor() as cursor:
             cursor.execute(
@@ -592,7 +758,13 @@ def logout_user(request: Request, response: Response):
                 detail="CSRF validation failed for logout.",
             )
 
-    conn = get_auth_connection()
+    try:
+        conn = get_auth_connection()
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.warning("Auth DB unavailable during logout (%s); clearing client cookies", type(exc).__name__)
+        _clear_auth_cookies(response)
+        return {"authenticated": False, "message": "Signed out successfully."}
+
     try:
         with conn.cursor() as cursor:
             if raw_refresh:
@@ -614,6 +786,12 @@ def logout_user(request: Request, response: Response):
                     (claims["sid"],),
                 )
         conn.commit()
+    except psycopg2.Error as exc:
+        logger.warning("Session revocation failed during logout (%s); clearing cookies", type(exc).__name__)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
     finally:
         conn.close()
 

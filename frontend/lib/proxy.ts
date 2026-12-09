@@ -15,7 +15,14 @@ export async function proxyRequestToBackend(
   const targetUrl = `${BACKEND_BASE}/${targetPath}${search}`;
 
   const forwardHeaders = new Headers();
-  const passThroughHeaders = ["cookie", "x-csrf-token", "content-type", "accept"];
+  const passThroughHeaders = [
+    "cookie",
+    "x-csrf-token",
+    "content-type",
+    "accept",
+    "authorization",
+    "x-request-id",
+  ];
   for (const name of passThroughHeaders) {
     const value = request.headers.get(name);
     if (value) {
@@ -23,12 +30,17 @@ export async function proxyRequestToBackend(
     }
   }
 
+  const isLongRunning =
+    targetPath.startsWith("query") || targetPath.startsWith("upload-csv");
+  const timeoutMs = isLongRunning ? 240_000 : 30_000;
+
   const method = request.method.toUpperCase();
   const init: RequestInit & { duplex?: "half" } = {
     method,
     headers: forwardHeaders,
     cache: "no-store",
     redirect: "manual",
+    signal: AbortSignal.timeout(timeoutMs),
   };
 
   if (method !== "GET" && method !== "HEAD" && request.body) {
@@ -46,6 +58,8 @@ export async function proxyRequestToBackend(
     responseHeaders.set("cache-control", cacheControl || "no-store");
     const xAccel = upstream.headers.get("x-accel-buffering");
     if (xAccel) responseHeaders.set("x-accel-buffering", xAccel);
+    const reqId = upstream.headers.get("x-request-id");
+    if (reqId) responseHeaders.set("x-request-id", reqId);
 
     const setCookies =
       typeof upstream.headers.getSetCookie === "function"
@@ -68,10 +82,17 @@ export async function proxyRequestToBackend(
       statusText: upstream.statusText,
       headers: responseHeaders,
     });
-  } catch {
+  } catch (err) {
+    const errName = err instanceof Error ? err.name : "UnknownError";
+    const isTimeout = errName === "TimeoutError" || errName === "AbortError";
+    console.error(`[proxy] upstream_error path=/${targetPath} type=${errName}`);
     return Response.json(
-      { detail: "Unable to connect to the backend service." },
-      { status: 502 }
+      {
+        detail: isTimeout
+          ? "Backend request timed out. Please try again."
+          : "Unable to connect to the backend service.",
+      },
+      { status: isTimeout ? 504 : 502 }
     );
   }
 }

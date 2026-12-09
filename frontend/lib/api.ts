@@ -10,6 +10,13 @@ export class AuthRequiredError extends Error {
   }
 }
 
+export class BackendUnavailableError extends Error {
+  constructor(message = "Backend service is temporarily unavailable.") {
+    super(message);
+    this.name = "BackendUnavailableError";
+  }
+}
+
 export type AuthUser = {
   user_id: string;
   name: string;
@@ -82,8 +89,71 @@ async function tryRefreshSession(): Promise<boolean> {
   return _refreshInFlight;
 }
 
-async function apiFetch(path: string, init: RequestInit = {}, allowRefresh = true): Promise<Response> {
+const DEFAULT_TIMEOUT_MS = 30_000;
+const LONG_TIMEOUT_MS = 180_000;
+const TRANSIENT_STATUSES = new Set([502, 503, 504]);
+
+function combineSignals(timeoutMs: number, externalSignal?: AbortSignal): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException("Request timed out", "TimeoutError"));
+  }, timeoutMs);
+
+  const onExternalAbort = () => {
+    controller.abort(externalSignal?.reason);
+  };
+
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort(externalSignal.reason);
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): Promise<Response> {
+  const { signal, cleanup } = combineSignals(timeoutMs, externalSignal);
+  try {
+    return await fetch(url, { ...init, signal });
+  } catch (err) {
+    if (externalSignal?.aborted) {
+      throw err;
+    }
+    const errName = err instanceof Error ? err.name : "";
+    if (errName === "TimeoutError" || errName === "AbortError") {
+      throw new BackendUnavailableError("Request timed out while waiting for the server.");
+    }
+    throw new BackendUnavailableError("Unable to reach the backend service.");
+  } finally {
+    cleanup();
+  }
+}
+
+async function apiFetch(
+  path: string,
+  init: RequestInit = {},
+  allowRefresh = true,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<Response> {
   const method = (init.method || "GET").toUpperCase();
+  const externalSignal = init.signal ?? undefined;
   const headers = new Headers(init.headers || {});
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     const csrf = getCsrfToken();
@@ -92,12 +162,34 @@ async function apiFetch(path: string, init: RequestInit = {}, allowRefresh = tru
     }
   }
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
-    cache: "no-store",
-  });
+  const doAttempt = () =>
+    fetchWithTimeout(
+      `${API_URL}${path}`,
+      {
+        ...init,
+        headers,
+        credentials: "include",
+        cache: "no-store",
+      },
+      timeoutMs,
+      externalSignal
+    );
+
+  let response: Response;
+  try {
+    response = await doAttempt();
+    if (method === "GET" && TRANSIENT_STATUSES.has(response.status)) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      response = await doAttempt();
+    }
+  } catch (err) {
+    if (method === "GET" && !externalSignal?.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      response = await doAttempt();
+    } else {
+      throw err;
+    }
+  }
 
   if (response.status === 401 && allowRefresh && !path.startsWith("/auth/")) {
     const refreshed = await tryRefreshSession();
@@ -107,12 +199,17 @@ async function apiFetch(path: string, init: RequestInit = {}, allowRefresh = tru
         const csrf = getCsrfToken();
         if (csrf) retryHeaders.set("X-CSRF-Token", csrf);
       }
-      return fetch(`${API_URL}${path}`, {
-        ...init,
-        headers: retryHeaders,
-        credentials: "include",
-        cache: "no-store",
-      });
+      return fetchWithTimeout(
+        `${API_URL}${path}`,
+        {
+          ...init,
+          headers: retryHeaders,
+          credentials: "include",
+          cache: "no-store",
+        },
+        timeoutMs,
+        externalSignal
+      );
     }
   }
 
@@ -236,6 +333,7 @@ export type DatasetOverviewResponse = {
   column_stats?: ColumnStat[];
   sample_records?: TableSection;
   suggested_questions?: string[];
+  section_errors?: Record<string, string>;
   summary?: Record<string, unknown>;
   revenue_trend?: Record<string, unknown>[];
   top_products?: Record<string, unknown>[];
@@ -279,7 +377,16 @@ export async function getCurrentUser(): Promise<AuthUser | null> {
     if (!refreshed) return null;
     response = await apiFetch("/auth/me", {}, false);
   }
-  if (!response.ok) return null;
+  if (response.status === 401 || response.status === 403) {
+    return null;
+  }
+  if (!response.ok) {
+    const detail = await parseErrorDetail(
+      response,
+      "Unable to verify session because the backend is temporarily unavailable."
+    );
+    throw new BackendUnavailableError(detail);
+  }
   const data = await response.json();
   rememberCsrf(data?.user);
   return data?.user || null;
@@ -331,32 +438,47 @@ export async function logoutUser(): Promise<void> {
 }
 
 export async function checkHealth() {
-  try {
-    const response = await fetch(`${API_URL}`, {
-      cache: "no-store",
-      credentials: "include",
-    });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetchWithTimeout(
+        `${API_URL}`,
+        {
+          cache: "no-store",
+          credentials: "include",
+        },
+        10_000
+      );
 
-    return response.ok;
-  } catch {
-    return false;
+      if (response.ok) return true;
+    } catch {
+      // Retry once after brief pause for cold starts
+    }
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
   }
+  return false;
 }
 
 export async function askAnalyst(
   question: string,
   dataset?: string
 ): Promise<QueryResponse> {
-  const response = await apiFetch("/query", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
+  const response = await apiFetch(
+    "/query",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        question,
+        ...(dataset ? { dataset } : {}),
+      }),
     },
-    body: JSON.stringify({
-      question,
-      ...(dataset ? { dataset } : {}),
-    }),
-  });
+    true,
+    LONG_TIMEOUT_MS
+  );
 
   if (response.status === 401) {
     throw new AuthRequiredError();
@@ -380,19 +502,26 @@ export type StreamCallbacks = {
 export async function askAnalystStream(
   question: string,
   dataset: string | undefined,
-  callbacks: StreamCallbacks
+  callbacks: StreamCallbacks,
+  signal?: AbortSignal
 ): Promise<QueryResponse> {
-  const response = await apiFetch("/query/stream", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "text/event-stream",
+  const response = await apiFetch(
+    "/query/stream",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify({
+        question,
+        ...(dataset ? { dataset } : {}),
+      }),
+      ...(signal ? { signal } : {}),
     },
-    body: JSON.stringify({
-      question,
-      ...(dataset ? { dataset } : {}),
-    }),
-  });
+    true,
+    LONG_TIMEOUT_MS
+  );
 
   if (response.status === 401) {
     throw new AuthRequiredError();
@@ -413,12 +542,15 @@ export async function askAnalystStream(
   const decoder = new TextDecoder();
   let buffer = "";
   let finalPayload: QueryResponse | null = null;
+  let lastMetadata: QueryResponse | null = null;
+  let streamedTokens = "";
 
   const processBlock = (rawBlock: string) => {
     const lines = rawBlock.split(/\r?\n/);
     let eventName = "message";
     const dataLines: string[] = [];
     for (const line of lines) {
+      if (line.startsWith(":")) continue;
       if (line.startsWith("event:")) {
         eventName = line.slice(6).trim();
       } else if (line.startsWith("data:")) {
@@ -427,14 +559,22 @@ export async function askAnalystStream(
     }
     if (dataLines.length === 0) return;
     const dataStr = dataLines.join("\n");
-    const parsed = JSON.parse(dataStr);
+    let parsed: any;
+    try {
+      parsed = JSON.parse(dataStr);
+    } catch {
+      return;
+    }
 
     if (eventName === "phase") {
       callbacks.onPhase?.(parsed);
     } else if (eventName === "metadata") {
+      lastMetadata = parsed;
       callbacks.onMetadata?.(parsed);
     } else if (eventName === "token") {
-      callbacks.onToken?.(parsed.token || "");
+      const tok = typeof parsed?.token === "string" ? parsed.token : "";
+      streamedTokens += tok;
+      callbacks.onToken?.(tok);
     } else if (eventName === "done") {
       finalPayload = parsed;
       callbacks.onDone?.(parsed);
@@ -443,25 +583,41 @@ export async function askAnalystStream(
     }
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let separatorIdx = buffer.indexOf("\n\n");
-    while (separatorIdx !== -1) {
-      const block = buffer.slice(0, separatorIdx).trim();
-      buffer = buffer.slice(separatorIdx + 2);
-      if (block) processBlock(block);
-      separatorIdx = buffer.indexOf("\n\n");
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let separatorIdx = buffer.indexOf("\n\n");
+      while (separatorIdx !== -1) {
+        const block = buffer.slice(0, separatorIdx).trim();
+        buffer = buffer.slice(separatorIdx + 2);
+        if (block) processBlock(block);
+        separatorIdx = buffer.indexOf("\n\n");
+      }
     }
-  }
 
-  if (buffer.trim()) {
-    processBlock(buffer.trim());
+    if (buffer.trim()) {
+      processBlock(buffer.trim());
+    }
+  } finally {
+    reader.releaseLock();
   }
 
   if (!finalPayload) {
-    throw new Error("Stream ended without a final response.");
+    const recovered = lastMetadata as QueryResponse | null;
+    if (recovered && recovered.intent === "DATA" && recovered.result) {
+      const partial: QueryResponse = {
+        ...recovered,
+        result: {
+          ...recovered.result,
+          insights: streamedTokens || "Response stream ended before insights finished.",
+        },
+      };
+      callbacks.onDone?.(partial);
+      return partial;
+    }
+    throw new Error("Stream ended unexpectedly before a final response was received.");
   }
 
   return finalPayload;
@@ -532,10 +688,15 @@ export async function uploadCsvFile(
     formData.append("table_name", tableName.trim());
   }
 
-  const response = await apiFetch("/upload-csv", {
-    method: "POST",
-    body: formData,
-  });
+  const response = await apiFetch(
+    "/upload-csv",
+    {
+      method: "POST",
+      body: formData,
+    },
+    true,
+    LONG_TIMEOUT_MS
+  );
 
   if (response.status === 401) {
     throw new AuthRequiredError();

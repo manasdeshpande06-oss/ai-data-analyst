@@ -9,6 +9,7 @@ from app.result_analyzer import (
 from app.chart_generator import generate_chart
 from app.insight_generator import generate_insights
 
+logger = logging.getLogger(__name__)
 perf_logger = logging.getLogger("ai_analyst.perf")
 
 
@@ -49,8 +50,15 @@ def prepare_data_payload(
         result["rows"],
         question=question,
     )
-    chart = generate_chart(analysis)
-    chart_json = json.loads(chart.to_json()) if chart is not None else None
+    chart = None
+    chart_json = None
+    try:
+        chart = generate_chart(analysis)
+        chart_json = json.loads(chart.to_json()) if chart is not None else None
+    except Exception as exc:
+        logger.warning("Chart generation skipped: %s", type(exc).__name__)
+        chart = None
+        chart_json = None
 
     rows = [
         [convert_value(value) for value in row]

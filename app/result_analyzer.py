@@ -23,8 +23,8 @@ def analyze_result(columns, rows, question=""):
         ]
 
         if values and all(
-            isinstance(value, (int, float))
-            or hasattr(value, "as_integer_ratio")
+            (isinstance(value, (int, float)) or hasattr(value, "as_integer_ratio"))
+            and not isinstance(value, bool)
             for value in values
         ):
             numeric_columns.append(column)

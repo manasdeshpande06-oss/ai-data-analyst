@@ -36,9 +36,16 @@ def prepare_hybrid_branches(
         data_result = data_future.result()
         document_answer = doc_future.result()
 
+    if data_result.get("clarification_needed"):
+        return {
+            "clarification_needed": True,
+            "message": data_result.get("message") or "Please specify which dataset you want to query.",
+            "candidate_tables": data_result.get("candidate_tables", []),
+        }
+
     if "error" in data_result:
         return {
-            "error": "Database analysis failed.",
+            "error": data_result["error"],
             "data_result": data_result,
         }
 

@@ -1,11 +1,15 @@
+from contextvars import ContextVar
 import json
 import logging
 import os
 import time
 from typing import Optional
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+import uuid
+
+import psycopg2
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.auth import AUTH_ROUTER, get_current_user, verify_csrf
@@ -18,12 +22,17 @@ from app.datasets_store import (
 )
 from app.csv_importer import CSVUploadError, ingest_csv_file
 from app.intent_router import classify_intent_detailed
-from app.llm_client import LLMError
+from app.llm_client import LLMError, get_gemini_api_key
 from app.insight_generator import generate_insights
 from app.query_pipeline import prepare_data_payload, run_query_pipeline
 from app.rag_answer import generate_answer, generate_answer_stream
 from app.hybrid_pipeline import prepare_hybrid_branches, run_hybrid_question
 from app.hybrid_answer import generate_hybrid_answer_stream
+from app.schema_inspector import get_connection
+from app.vector_store import VectorStoreError
+
+logger = logging.getLogger(__name__)
+_REQUEST_ID_CTX: ContextVar[str] = ContextVar("datrix_request_id", default="-")
 
 
 app = FastAPI(
@@ -44,6 +53,40 @@ app.include_router(AUTH_ROUTER)
 app.include_router(dashboard_router)
 
 
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next):
+    request_id = (request.headers.get("X-Request-ID") or "").strip()[:32] or uuid.uuid4().hex[:8]
+    token = _REQUEST_ID_CTX.set(request_id)
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        logger.exception(
+            "request_failed request_id=%s method=%s path=%s elapsed_ms=%.1f error_type=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            elapsed_ms,
+            type(exc).__name__,
+        )
+        raise
+    else:
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        response.headers["X-Request-ID"] = request_id
+        logger.info(
+            "request_completed request_id=%s method=%s path=%s status=%d elapsed_ms=%.1f",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+        )
+        return response
+    finally:
+        _REQUEST_ID_CTX.reset(token)
+
+
 class QueryRequest(BaseModel):
     question: str = Field(
         min_length=1,
@@ -61,6 +104,46 @@ def home():
         "message": "AI Data Analyst API is running!",
         "status": "healthy"
     }
+
+
+@app.get("/health")
+def health_check():
+    """Diagnose application availability, database connectivity, and LLM configuration separately."""
+    db_status = "unavailable"
+    conn = None
+    try:
+        conn = get_connection()
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1")
+            cur.fetchone()
+        db_status = "connected"
+    except Exception as exc:
+        logger.warning(
+            "health_check_db_failed request_id=%s category=database error_type=%s",
+            _REQUEST_ID_CTX.get(),
+            type(exc).__name__,
+        )
+    finally:
+        if conn is not None:
+            conn.close()
+
+    llm_configured = False
+    try:
+        get_gemini_api_key()
+        llm_configured = True
+    except LLMError:
+        llm_configured = False
+
+    overall = "healthy" if db_status == "connected" else "degraded"
+    return JSONResponse(
+        status_code=200 if db_status == "connected" else 503,
+        content={
+            "status": overall,
+            "service": "ok",
+            "database": db_status,
+            "llm_configured": llm_configured,
+        },
+    )
 
 
 def _resolve_query_scope(current_user: dict, dataset_ref: Optional[str]):
@@ -163,11 +246,23 @@ def query_data(
             total_ms = (time.perf_counter() - t_req0) * 1000
             perf_logger.info("query_endpoint intent=HYBRID intent_ms=%.1f total_ms=%.1f", intent_ms, total_ms)
 
+            if result.get("clarification_needed"):
+                return {
+                    "question": question,
+                    "intent": "AMBIGUOUS",
+                    "classification": intent_result,
+                    "message": result["message"],
+                    "candidate_tables": result.get("candidate_tables", []),
+                }
+
             if "error" in result:
-                raise HTTPException(
-                    status_code=500,
-                    detail=result["error"]
-                )
+                return {
+                    "question": question,
+                    "intent": intent,
+                    "classification": intent_result,
+                    "document_scope": "shared_policy",
+                    "result": result,
+                }
 
             return {
                 "question": question,
@@ -192,18 +287,50 @@ def query_data(
             }
 
     except LLMError as exc:
+        logger.warning(
+            "query_llm_error request_id=%s category=gemini status=%d error_type=%s",
+            _REQUEST_ID_CTX.get(),
+            exc.status_code,
+            type(exc).__name__,
+        )
         raise HTTPException(
             status_code=exc.status_code,
             detail=exc.detail,
         ) from exc
+    except VectorStoreError as exc:
+        logger.error(
+            "query_vector_error request_id=%s category=vector_store status=%d error_type=%s",
+            _REQUEST_ID_CTX.get(),
+            exc.status_code,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=exc.detail,
+        ) from exc
+    except psycopg2.Error as exc:
+        logger.error(
+            "query_db_error request_id=%s category=database error_type=%s",
+            _REQUEST_ID_CTX.get(),
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database service is temporarily unavailable. Please try again shortly.",
+        ) from exc
     except HTTPException:
         raise
-    except Exception:
-        logging.exception("Unexpected error in query endpoint")
+    except Exception as exc:
+        req_id = _REQUEST_ID_CTX.get()
+        logger.exception(
+            "query_internal_error request_id=%s category=internal error_type=%s",
+            req_id,
+            type(exc).__name__,
+        )
 
         raise HTTPException(
             status_code=500,
-            detail="An internal error occurred. Please try again later."
+            detail=f"An internal error occurred while processing your question (ref: {req_id}). Please try again.",
         )
 
 
@@ -221,12 +348,27 @@ def query_data_stream(
     if not question:
         raise HTTPException(status_code=422, detail="Question cannot be empty.")
 
-    _, resolved_phys, allowed_uploaded = _resolve_query_scope(current_user, request.dataset)
-    user_context = user_context_from_user(current_user)
+    req_id = _REQUEST_ID_CTX.get()
+    try:
+        _, resolved_phys, allowed_uploaded = _resolve_query_scope(current_user, request.dataset)
+        user_context = user_context_from_user(current_user)
+    except HTTPException:
+        raise
+    except psycopg2.Error as exc:
+        logger.error(
+            "stream_scope_db_error request_id=%s category=database error_type=%s",
+            req_id,
+            type(exc).__name__,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Database service is temporarily unavailable. Please try again shortly.",
+        ) from exc
 
     def event_stream():
         try:
             yield _format_sse("phase", {"phase": "classifying", "message": "Understanding question..."})
+
             intent_result = classify_intent_detailed(
                 question,
                 dataset=resolved_phys,
@@ -311,8 +453,18 @@ def query_data_stream(
                     user_context=user_context,
                     allowed_uploaded_tables=allowed_uploaded,
                 )
+                if branches.get("clarification_needed"):
+                    yield _format_sse("done", {
+                        "question": question,
+                        "intent": "AMBIGUOUS",
+                        "classification": intent_result,
+                        "message": branches["message"],
+                        "candidate_tables": branches.get("candidate_tables", []),
+                    })
+                    return
+
                 if "error" in branches:
-                    yield _format_sse("error", {"detail": branches["error"]})
+                    yield _format_sse("error", {"detail": branches["error"], "status_code": 422})
                     return
 
                 yield _format_sse("metadata", {
@@ -356,12 +508,45 @@ def query_data_stream(
                 "message": "Please ask a question about the business data or company policies.",
             })
         except LLMError as exc:
-            yield _format_sse("error", {"detail": exc.detail, "status_code": exc.status_code})
+            logger.warning(
+                "stream_llm_error request_id=%s category=gemini status=%d error_type=%s",
+                req_id,
+                exc.status_code,
+                type(exc).__name__,
+            )
+            yield _format_sse("error", {"detail": exc.detail, "status_code": exc.status_code, "category": "gemini"})
+        except VectorStoreError as exc:
+            logger.error(
+                "stream_vector_error request_id=%s category=vector_store status=%d error_type=%s",
+                req_id,
+                exc.status_code,
+                type(exc).__name__,
+            )
+            yield _format_sse("error", {"detail": exc.detail, "status_code": exc.status_code, "category": "vector_store"})
+        except psycopg2.Error as exc:
+            logger.error(
+                "stream_db_error request_id=%s category=database error_type=%s",
+                req_id,
+                type(exc).__name__,
+            )
+            yield _format_sse("error", {
+                "detail": "Database service is temporarily unavailable. Please try again shortly.",
+                "status_code": 503,
+                "category": "database",
+            })
         except HTTPException as exc:
-            yield _format_sse("error", {"detail": exc.detail})
-        except Exception:
-            logging.exception("Unexpected error in query stream endpoint")
-            yield _format_sse("error", {"detail": "An internal error occurred. Please try again later."})
+            yield _format_sse("error", {"detail": exc.detail, "status_code": exc.status_code})
+        except Exception as exc:
+            logger.exception(
+                "stream_internal_error request_id=%s category=internal error_type=%s",
+                req_id,
+                type(exc).__name__,
+            )
+            yield _format_sse("error", {
+                "detail": f"An internal error occurred while processing your question (ref: {req_id}). Please try again.",
+                "status_code": 500,
+                "category": "internal",
+            })
 
     return StreamingResponse(
         event_stream(),

@@ -2,10 +2,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime
 from decimal import Decimal
+import logging
 import re
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+import psycopg2
 from psycopg2 import sql as pg_sql
 
 from app.auth import get_current_user
@@ -15,10 +17,12 @@ from app.datasets_store import (
     user_context_from_user,
 )
 from app.insight_generator import generate_insights
+from app.llm_client import LLMError
 from app.result_analyzer import calculate_result_facts
 from app.schema_inspector import get_connection, inspect_database
 from app.sql_executor import _apply_rls_context, execute_sql
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 _rls_user_ctx: ContextVar[Optional[dict]] = ContextVar("dashboard_rls_user_ctx", default=None)
 
@@ -61,7 +65,10 @@ def run_dashboard_query(sql, user_context=None):
     result = execute_sql(sql, user_context=ctx)
 
     if "error" in result:
-        raise HTTPException(status_code=500, detail=result["error"])
+        err_msg = str(result["error"])
+        lower = err_msg.lower()
+        status_code = 504 if "timed out" in lower else (503 if "temporarily unavailable" in lower or "pool" in lower else 500)
+        raise HTTPException(status_code=status_code, detail=err_msg)
 
     columns = result["columns"]
     rows = result["rows"]
@@ -80,25 +87,50 @@ def run_dashboard_query(sql, user_context=None):
 def _run_readonly_sql(query_composable, user_context=None):
     """Execute a psycopg2 sql.Composable query using the read-only role with RLS context."""
     ctx = user_context if user_context is not None else _rls_user_ctx.get()
-    connection = None
-    try:
-        connection = get_connection()
-        with connection.cursor() as cursor:
-            cursor.execute("SET LOCAL search_path TO public, uploaded")
-            cursor.execute("SET LOCAL statement_timeout = '10s'")
-            _apply_rls_context(cursor, ctx)
-            cursor.execute(query_composable)
-            columns = [desc[0] for desc in cursor.description] if cursor.description else []
-            rows = cursor.fetchmany(1000)
-        return columns, [[_to_json_value(v) for v in row] for row in rows]
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to query dashboard dataset.",
-        ) from exc
-    finally:
-        if connection:
-            connection.close()
+    last_exc = None
+    for attempt in range(2):
+        connection = None
+        try:
+            connection = get_connection()
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL search_path TO public, uploaded")
+                cursor.execute("SET LOCAL statement_timeout = '10s'")
+                _apply_rls_context(cursor, ctx)
+                cursor.execute(query_composable)
+                columns = [desc[0] for desc in cursor.description] if cursor.description else []
+                rows = cursor.fetchmany(1000)
+            return columns, [[_to_json_value(v) for v in row] for row in rows]
+        except psycopg2.errors.QueryCanceled as exc:
+            logger.warning("Dashboard SQL query timed out after 10s")
+            raise HTTPException(
+                status_code=504,
+                detail="Dashboard query timed out. Try refreshing or choosing a smaller dataset.",
+            ) from exc
+        except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
+            last_exc = exc
+            if attempt == 0:
+                logger.warning("Dashboard readonly connection failed (%s), retrying once", type(exc).__name__)
+                continue
+            logger.error("Dashboard readonly connection unavailable: %s", type(exc).__name__)
+            raise HTTPException(
+                status_code=503,
+                detail="Database service is temporarily unavailable. Please try again shortly.",
+            ) from exc
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning("Dashboard query failed (%s)", type(exc).__name__)
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to query dashboard dataset.",
+            ) from exc
+        finally:
+            if connection:
+                connection.close()
+    raise HTTPException(
+        status_code=503,
+        detail="Database service is temporarily unavailable. Please try again shortly.",
+    ) from last_exc
 
 
 def _is_uploaded(table_name, info):
@@ -130,8 +162,17 @@ def _is_id_column(col_name):
 
 def _validate_dataset_selection(current_user: dict, dataset: Optional[str]):
     """Validate and resolve the requested dataset strictly for current_user."""
-    record = resolve_authorized_dataset(current_user, dataset, allow_none=False)
-    schema = inspect_database()
+    try:
+        record = resolve_authorized_dataset(current_user, dataset, allow_none=False)
+        schema = inspect_database()
+    except HTTPException:
+        raise
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Dataset selection failed (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Database service is temporarily unavailable. Please try again shortly.",
+        ) from exc
     if record["dataset_type"] == "demo":
         return "ecommerce", None, schema, record
 
@@ -146,11 +187,9 @@ def _validate_dataset_selection(current_user: dict, dataset: Optional[str]):
 
 
 def _analyze_uploaded_columns(table_name, info):
-    """Classify numeric, measure, date, and categorical columns dynamically with RLS row count."""
+    """Classify numeric, measure, date, and categorical columns in a single metadata pass."""
     columns = info.get("columns", [])
     table_ident = pg_sql.Identifier("uploaded", table_name)
-    _, count_rows = _run_readonly_sql(pg_sql.SQL("SELECT COUNT(*) FROM {}").format(table_ident))
-    row_count = int(count_rows[0][0] or 0) if count_rows else int(info.get("row_count", 0) or 0)
 
     numeric_cols = [c["name"] for c in columns if c["type"] in NUMERIC_PG_TYPES]
     measure_cols = [c for c in numeric_cols if not _is_id_column(c)] or numeric_cols
@@ -161,16 +200,23 @@ def _analyze_uploaded_columns(table_name, info):
         if c["type"] not in NUMERIC_PG_TYPES and c["type"] not in DATE_PG_TYPES
     ]
     non_id_text_cols = [c for c in text_cols if not _is_id_column(c)]
+    candidate_text_cols = (non_id_text_cols or text_cols)[:16]
 
     distinct_counts = {}
-    if row_count > 0:
-        for col in (non_id_text_cols or text_cols)[:8]:
-            q = pg_sql.SQL("SELECT COUNT(DISTINCT {}) FROM {}").format(
-                pg_sql.Identifier(col),
-                table_ident,
-            )
-            _, rows = _run_readonly_sql(q)
-            distinct_counts[col] = int(rows[0][0] or 0) if rows else 0
+    select_exprs = [pg_sql.SQL("COUNT(*)")]
+    for col in candidate_text_cols:
+        select_exprs.append(pg_sql.SQL("COUNT(DISTINCT {})").format(pg_sql.Identifier(col)))
+    count_query = pg_sql.SQL("SELECT {} FROM {}").format(
+        pg_sql.SQL(", ").join(select_exprs),
+        table_ident,
+    )
+    _, count_rows = _run_readonly_sql(count_query)
+    if count_rows:
+        row_count = int(count_rows[0][0] or 0)
+        for idx, col in enumerate(candidate_text_cols, start=1):
+            distinct_counts[col] = int(count_rows[0][idx] or 0)
+    else:
+        row_count = int(info.get("row_count", 0) or 0)
 
     group_cols = [
         c for c in non_id_text_cols
@@ -284,46 +330,58 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
         },
     ]
 
+    section_errors = {}
+
     if primary_measure:
-        q_kpi = pg_sql.SQL(
-            "SELECT AVG({m}), SUM({m}), MIN({m}), MAX({m}) FROM {t}"
-        ).format(m=pg_sql.Identifier(primary_measure), t=table_ident)
-        _, kpi_rows = _run_readonly_sql(q_kpi)
-        avg_val, sum_val, min_val, max_val = kpi_rows[0]
-        label_m = _humanize(primary_measure)
-        kpis.extend([
-            {
-                "label": f"Avg {label_m}",
-                "value": avg_val,
-                "format": "number",
-                "footnote": f"Range: {min_val} – {max_val}",
-            },
-            {
-                "label": f"Total {label_m}",
-                "value": sum_val,
-                "format": "number",
-                "footnote": f"Sum across {row_count} rows",
-            },
-            {
-                "label": f"Max {label_m}",
-                "value": max_val,
-                "format": "number",
-                "footnote": f"Highest {label_m.lower()}",
-            },
-        ])
+        try:
+            q_kpi = pg_sql.SQL(
+                "SELECT AVG({m}), SUM({m}), MIN({m}), MAX({m}) FROM {t}"
+            ).format(m=pg_sql.Identifier(primary_measure), t=table_ident)
+            _, kpi_rows = _run_readonly_sql(q_kpi)
+            if kpi_rows:
+                avg_val, sum_val, min_val, max_val = kpi_rows[0]
+                label_m = _humanize(primary_measure)
+                kpis.extend([
+                    {
+                        "label": f"Avg {label_m}",
+                        "value": avg_val,
+                        "format": "number",
+                        "footnote": f"Range: {min_val} – {max_val}",
+                    },
+                    {
+                        "label": f"Total {label_m}",
+                        "value": sum_val,
+                        "format": "number",
+                        "footnote": f"Sum across {row_count} rows",
+                    },
+                    {
+                        "label": f"Max {label_m}",
+                        "value": max_val,
+                        "format": "number",
+                        "footnote": f"Highest {label_m.lower()}",
+                    },
+                ])
+        except HTTPException as exc:
+            logger.warning("Uploaded KPI query failed: %s", exc.detail)
+            section_errors["kpis"] = exc.detail
 
     if secondary_measure:
-        q_sec = pg_sql.SQL("SELECT AVG({m}) FROM {t}").format(
-            m=pg_sql.Identifier(secondary_measure),
-            t=table_ident,
-        )
-        _, sec_rows = _run_readonly_sql(q_sec)
-        kpis.append({
-            "label": f"Avg {_humanize(secondary_measure)}",
-            "value": sec_rows[0][0],
-            "format": "number",
-            "footnote": "Secondary numeric metric",
-        })
+        try:
+            q_sec = pg_sql.SQL("SELECT AVG({m}) FROM {t}").format(
+                m=pg_sql.Identifier(secondary_measure),
+                t=table_ident,
+            )
+            _, sec_rows = _run_readonly_sql(q_sec)
+            if sec_rows:
+                kpis.append({
+                    "label": f"Avg {_humanize(secondary_measure)}",
+                    "value": sec_rows[0][0],
+                    "format": "number",
+                    "footnote": "Secondary numeric metric",
+                })
+        except HTTPException as exc:
+            logger.warning("Uploaded secondary KPI query failed: %s", exc.detail)
+            section_errors["secondary_kpi"] = exc.detail
     elif primary_group:
         kpis.append({
             "label": f"Unique {_humanize(primary_group)}",
@@ -339,58 +397,62 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
         "metric_label": "Records",
         "rows": [],
     }
-    if date_cols:
-        date_col = date_cols[0]
-        if primary_measure:
-            q_trend = pg_sql.SQL(
-                "SELECT TO_CHAR(DATE_TRUNC('month', {d}), 'Mon YYYY') AS label, "
-                "DATE_TRUNC('month', {d}) AS sort_key, "
-                "AVG({m}) AS value "
-                "FROM {t} WHERE {d} IS NOT NULL "
-                "GROUP BY DATE_TRUNC('month', {d}) "
-                "ORDER BY sort_key;"
+    try:
+        if date_cols:
+            date_col = date_cols[0]
+            if primary_measure:
+                q_trend = pg_sql.SQL(
+                    "SELECT TO_CHAR(DATE_TRUNC('month', {d}), 'Mon YYYY') AS label, "
+                    "DATE_TRUNC('month', {d}) AS sort_key, "
+                    "AVG({m}) AS value "
+                    "FROM {t} WHERE {d} IS NOT NULL AND {m} IS NOT NULL "
+                    "GROUP BY DATE_TRUNC('month', {d}) "
+                    "ORDER BY sort_key;"
+                ).format(
+                    d=pg_sql.Identifier(date_col),
+                    m=pg_sql.Identifier(primary_measure),
+                    t=table_ident,
+                )
+                trend_subtitle = f"Monthly average {_humanize(primary_measure).lower()} by {_humanize(date_col).lower()}"
+                trend_metric = _humanize(primary_measure)
+            else:
+                q_trend = pg_sql.SQL(
+                    "SELECT TO_CHAR(DATE_TRUNC('month', {d}), 'Mon YYYY') AS label, "
+                    "DATE_TRUNC('month', {d}) AS sort_key, "
+                    "COUNT(*) AS value "
+                    "FROM {t} WHERE {d} IS NOT NULL "
+                    "GROUP BY DATE_TRUNC('month', {d}) "
+                    "ORDER BY sort_key;"
+                ).format(d=pg_sql.Identifier(date_col), t=table_ident)
+                trend_subtitle = f"Record count by {_humanize(date_col).lower()}"
+                trend_metric = "Records"
+
+            _, t_rows = _run_readonly_sql(q_trend)
+            trend_payload = {
+                "title": f"{trend_metric} over time",
+                "subtitle": trend_subtitle,
+                "metric_label": trend_metric,
+                "rows": [{"label": str(r[0]), "value": r[2]} for r in t_rows if r[2] is not None],
+            }
+        elif secondary_group and primary_measure:
+            q_sec_chart = pg_sql.SQL(
+                "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS label, AVG({m}) AS value "
+                "FROM {t} WHERE {m} IS NOT NULL GROUP BY {g} ORDER BY value DESC LIMIT 10;"
             ).format(
-                d=pg_sql.Identifier(date_col),
+                g=pg_sql.Identifier(secondary_group),
                 m=pg_sql.Identifier(primary_measure),
                 t=table_ident,
             )
-            trend_subtitle = f"Monthly average {_humanize(primary_measure).lower()} by {_humanize(date_col).lower()}"
-            trend_metric = _humanize(primary_measure)
-        else:
-            q_trend = pg_sql.SQL(
-                "SELECT TO_CHAR(DATE_TRUNC('month', {d}), 'Mon YYYY') AS label, "
-                "DATE_TRUNC('month', {d}) AS sort_key, "
-                "COUNT(*) AS value "
-                "FROM {t} WHERE {d} IS NOT NULL "
-                "GROUP BY DATE_TRUNC('month', {d}) "
-                "ORDER BY sort_key;"
-            ).format(d=pg_sql.Identifier(date_col), t=table_ident)
-            trend_subtitle = f"Record count by {_humanize(date_col).lower()}"
-            trend_metric = "Records"
-
-        _, t_rows = _run_readonly_sql(q_trend)
-        trend_payload = {
-            "title": f"{trend_metric} over time",
-            "subtitle": trend_subtitle,
-            "metric_label": trend_metric,
-            "rows": [{"label": str(r[0]), "value": r[2]} for r in t_rows],
-        }
-    elif secondary_group and primary_measure:
-        q_sec_chart = pg_sql.SQL(
-            "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS label, AVG({m}) AS value "
-            "FROM {t} GROUP BY {g} ORDER BY value DESC LIMIT 10;"
-        ).format(
-            g=pg_sql.Identifier(secondary_group),
-            m=pg_sql.Identifier(primary_measure),
-            t=table_ident,
-        )
-        _, sc_rows = _run_readonly_sql(q_sec_chart)
-        trend_payload = {
-            "title": f"{_humanize(primary_measure)} by {_humanize(secondary_group)}",
-            "subtitle": f"Average {_humanize(primary_measure).lower()} across {_humanize(secondary_group).lower()}",
-            "metric_label": _humanize(primary_measure),
-            "rows": [{"label": str(r[0]), "value": r[1]} for r in sc_rows],
-        }
+            _, sc_rows = _run_readonly_sql(q_sec_chart)
+            trend_payload = {
+                "title": f"{_humanize(primary_measure)} by {_humanize(secondary_group)}",
+                "subtitle": f"Average {_humanize(primary_measure).lower()} across {_humanize(secondary_group).lower()}",
+                "metric_label": _humanize(primary_measure),
+                "rows": [{"label": str(r[0]), "value": r[1]} for r in sc_rows if r[1] is not None],
+            }
+    except HTTPException as exc:
+        logger.warning("Uploaded trend chart query failed: %s", exc.detail)
+        section_errors["trend"] = exc.detail
 
     # 3. Primary categorical or entity bar chart
     primary_chart = {
@@ -399,51 +461,59 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
         "metric_label": "Value",
         "rows": [],
     }
-    if primary_group and primary_measure:
-        q_pc = pg_sql.SQL(
-            "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS label, "
-            "AVG({m}) AS avg_value, COUNT(*) AS record_count "
-            "FROM {t} GROUP BY {g} ORDER BY avg_value DESC LIMIT 10;"
-        ).format(
-            g=pg_sql.Identifier(primary_group),
-            m=pg_sql.Identifier(primary_measure),
-            t=table_ident,
-        )
-        _, pc_rows = _run_readonly_sql(q_pc)
-        primary_chart = {
-            "title": f"Avg {_humanize(primary_measure)} by {_humanize(primary_group)}",
-            "subtitle": f"Comparing {_humanize(primary_group).lower()} groups",
-            "metric_label": _humanize(primary_measure),
-            "rows": [{"label": str(r[0]), "value": r[1], "count": r[2]} for r in pc_rows],
-        }
-    elif primary_entity and primary_measure:
-        q_pc = pg_sql.SQL(
-            "SELECT COALESCE(CAST({e} AS TEXT), 'Unknown') AS label, {m} AS value "
-            "FROM {t} WHERE {m} IS NOT NULL ORDER BY {m} DESC LIMIT 10;"
-        ).format(
-            e=pg_sql.Identifier(primary_entity),
-            m=pg_sql.Identifier(primary_measure),
-            t=table_ident,
-        )
-        _, pc_rows = _run_readonly_sql(q_pc)
-        primary_chart = {
-            "title": f"Top {_humanize(primary_entity)} by {_humanize(primary_measure)}",
-            "subtitle": "Highest recorded values",
-            "metric_label": _humanize(primary_measure),
-            "rows": [{"label": str(r[0]), "value": r[1]} for r in pc_rows],
-        }
-    elif primary_group:
-        q_pc = pg_sql.SQL(
-            "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS label, COUNT(*) AS value "
-            "FROM {t} GROUP BY {g} ORDER BY value DESC LIMIT 10;"
-        ).format(g=pg_sql.Identifier(primary_group), t=table_ident)
-        _, pc_rows = _run_readonly_sql(q_pc)
-        primary_chart = {
-            "title": f"Records by {_humanize(primary_group)}",
-            "subtitle": "Category counts",
-            "metric_label": "Records",
-            "rows": [{"label": str(r[0]), "value": r[1]} for r in pc_rows],
-        }
+    try:
+        if primary_group and primary_measure:
+            q_pc = pg_sql.SQL(
+                "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS label, "
+                "AVG({m}) AS avg_value, COUNT(*) AS record_count "
+                "FROM {t} WHERE {m} IS NOT NULL GROUP BY {g} ORDER BY avg_value DESC LIMIT 10;"
+            ).format(
+                g=pg_sql.Identifier(primary_group),
+                m=pg_sql.Identifier(primary_measure),
+                t=table_ident,
+            )
+            _, pc_rows = _run_readonly_sql(q_pc)
+            primary_chart = {
+                "title": f"Avg {_humanize(primary_measure)} by {_humanize(primary_group)}",
+                "subtitle": f"Comparing {_humanize(primary_group).lower()} groups",
+                "metric_label": _humanize(primary_measure),
+                "rows": [
+                    {"label": str(r[0]), "value": r[1], "count": r[2]}
+                    for r in pc_rows
+                    if r[1] is not None
+                ],
+            }
+        elif primary_entity and primary_measure:
+            q_pc = pg_sql.SQL(
+                "SELECT COALESCE(CAST({e} AS TEXT), 'Unknown') AS label, {m} AS value "
+                "FROM {t} WHERE {m} IS NOT NULL ORDER BY {m} DESC LIMIT 10;"
+            ).format(
+                e=pg_sql.Identifier(primary_entity),
+                m=pg_sql.Identifier(primary_measure),
+                t=table_ident,
+            )
+            _, pc_rows = _run_readonly_sql(q_pc)
+            primary_chart = {
+                "title": f"Top {_humanize(primary_entity)} by {_humanize(primary_measure)}",
+                "subtitle": "Highest recorded values",
+                "metric_label": _humanize(primary_measure),
+                "rows": [{"label": str(r[0]), "value": r[1]} for r in pc_rows if r[1] is not None],
+            }
+        elif primary_group:
+            q_pc = pg_sql.SQL(
+                "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS label, COUNT(*) AS value "
+                "FROM {t} GROUP BY {g} ORDER BY value DESC LIMIT 10;"
+            ).format(g=pg_sql.Identifier(primary_group), t=table_ident)
+            _, pc_rows = _run_readonly_sql(q_pc)
+            primary_chart = {
+                "title": f"Records by {_humanize(primary_group)}",
+                "subtitle": "Category counts",
+                "metric_label": "Records",
+                "rows": [{"label": str(r[0]), "value": r[1]} for r in pc_rows],
+            }
+    except HTTPException as exc:
+        logger.warning("Uploaded primary chart query failed: %s", exc.detail)
+        section_errors["primary_chart"] = exc.detail
 
     # 4. Breakdown tables
     primary_breakdown = {
@@ -453,38 +523,42 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
         "rows": [],
     }
     if primary_group:
-        if primary_measure:
-            q_pb = pg_sql.SQL(
-                "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, "
-                "ROUND(AVG({m})::numeric, 2) AS avg_value, "
-                "COUNT(*) AS record_count, "
-                "SUM({m}) AS total_value "
-                "FROM {t} GROUP BY {g} ORDER BY avg_value DESC, record_count DESC LIMIT 20;"
-            ).format(
-                g=pg_sql.Identifier(primary_group),
-                g_alias=pg_sql.Identifier(primary_group),
-                m=pg_sql.Identifier(primary_measure),
-                t=table_ident,
-            )
-            pb_cols, pb_rows = _run_readonly_sql(q_pb)
-            pb_cols = [primary_group, f"avg_{primary_measure}", "record_count", f"total_{primary_measure}"]
-        else:
-            q_pb = pg_sql.SQL(
-                "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, COUNT(*) AS record_count "
-                "FROM {t} GROUP BY {g} ORDER BY record_count DESC LIMIT 20;"
-            ).format(
-                g=pg_sql.Identifier(primary_group),
-                g_alias=pg_sql.Identifier(primary_group),
-                t=table_ident,
-            )
-            pb_cols, pb_rows = _run_readonly_sql(q_pb)
+        try:
+            if primary_measure:
+                q_pb = pg_sql.SQL(
+                    "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, "
+                    "ROUND(AVG({m})::numeric, 2) AS avg_value, "
+                    "COUNT(*) AS record_count, "
+                    "SUM({m}) AS total_value "
+                    "FROM {t} GROUP BY {g} ORDER BY avg_value DESC NULLS LAST, record_count DESC LIMIT 20;"
+                ).format(
+                    g=pg_sql.Identifier(primary_group),
+                    g_alias=pg_sql.Identifier(primary_group),
+                    m=pg_sql.Identifier(primary_measure),
+                    t=table_ident,
+                )
+                pb_cols, pb_rows = _run_readonly_sql(q_pb)
+                pb_cols = [primary_group, f"avg_{primary_measure}", "record_count", f"total_{primary_measure}"]
+            else:
+                q_pb = pg_sql.SQL(
+                    "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, COUNT(*) AS record_count "
+                    "FROM {t} GROUP BY {g} ORDER BY record_count DESC LIMIT 20;"
+                ).format(
+                    g=pg_sql.Identifier(primary_group),
+                    g_alias=pg_sql.Identifier(primary_group),
+                    t=table_ident,
+                )
+                pb_cols, pb_rows = _run_readonly_sql(q_pb)
 
-        primary_breakdown = {
-            "title": f"{_humanize(primary_group)} breakdown",
-            "subtitle": f"Distribution across {_humanize(primary_group).lower()}",
-            "columns": pb_cols,
-            "rows": pb_rows,
-        }
+            primary_breakdown = {
+                "title": f"{_humanize(primary_group)} breakdown",
+                "subtitle": f"Distribution across {_humanize(primary_group).lower()}",
+                "columns": pb_cols,
+                "rows": pb_rows,
+            }
+        except HTTPException as exc:
+            logger.warning("Uploaded primary breakdown query failed: %s", exc.detail)
+            section_errors["primary_breakdown"] = exc.detail
 
     secondary_breakdown = {
         "title": "Secondary dimension breakdown",
@@ -493,76 +567,97 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
         "rows": [],
     }
     if secondary_group:
-        if primary_measure:
-            q_sb = pg_sql.SQL(
-                "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, "
-                "COUNT(*) AS record_count, "
-                "ROUND(AVG({m})::numeric, 2) AS avg_value "
-                "FROM {t} GROUP BY {g} ORDER BY record_count DESC LIMIT 20;"
-            ).format(
-                g=pg_sql.Identifier(secondary_group),
-                g_alias=pg_sql.Identifier(secondary_group),
-                m=pg_sql.Identifier(primary_measure),
-                t=table_ident,
-            )
-            sb_cols, sb_rows = _run_readonly_sql(q_sb)
-            sb_cols = [secondary_group, "record_count", f"avg_{primary_measure}"]
-        else:
-            q_sb = pg_sql.SQL(
-                "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, COUNT(*) AS record_count "
-                "FROM {t} GROUP BY {g} ORDER BY record_count DESC LIMIT 20;"
-            ).format(
-                g=pg_sql.Identifier(secondary_group),
-                g_alias=pg_sql.Identifier(secondary_group),
-                t=table_ident,
-            )
-            sb_cols, sb_rows = _run_readonly_sql(q_sb)
+        try:
+            if primary_measure:
+                q_sb = pg_sql.SQL(
+                    "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, "
+                    "COUNT(*) AS record_count, "
+                    "ROUND(AVG({m})::numeric, 2) AS avg_value "
+                    "FROM {t} GROUP BY {g} ORDER BY record_count DESC LIMIT 20;"
+                ).format(
+                    g=pg_sql.Identifier(secondary_group),
+                    g_alias=pg_sql.Identifier(secondary_group),
+                    m=pg_sql.Identifier(primary_measure),
+                    t=table_ident,
+                )
+                sb_cols, sb_rows = _run_readonly_sql(q_sb)
+                sb_cols = [secondary_group, "record_count", f"avg_{primary_measure}"]
+            else:
+                q_sb = pg_sql.SQL(
+                    "SELECT COALESCE(CAST({g} AS TEXT), 'Unknown') AS {g_alias}, COUNT(*) AS record_count "
+                    "FROM {t} GROUP BY {g} ORDER BY record_count DESC LIMIT 20;"
+                ).format(
+                    g=pg_sql.Identifier(secondary_group),
+                    g_alias=pg_sql.Identifier(secondary_group),
+                    t=table_ident,
+                )
+                sb_cols, sb_rows = _run_readonly_sql(q_sb)
 
-        secondary_breakdown = {
-            "title": f"{_humanize(secondary_group)} breakdown",
-            "subtitle": f"Distribution across {_humanize(secondary_group).lower()}",
-            "columns": sb_cols,
-            "rows": sb_rows,
-        }
+            secondary_breakdown = {
+                "title": f"{_humanize(secondary_group)} breakdown",
+                "subtitle": f"Distribution across {_humanize(secondary_group).lower()}",
+                "columns": sb_cols,
+                "rows": sb_rows,
+            }
+        except HTTPException as exc:
+            logger.warning("Uploaded secondary breakdown query failed: %s", exc.detail)
+            section_errors["secondary_breakdown"] = exc.detail
 
-    # 5. Column statistics
+    # 5. Column statistics (batched into 1-2 queries instead of 1 query per column)
     column_stats = []
-    for col_info in columns:
-        col_name = col_info["name"]
-        col_type = col_info["type"]
-        col_ident = pg_sql.Identifier(col_name)
-        if col_type in NUMERIC_PG_TYPES:
-            q_st = pg_sql.SQL(
-                "SELECT COUNT({c}), COUNT(DISTINCT {c}), MIN({c}), ROUND(AVG({c})::numeric, 2), MAX({c}) FROM {t}"
-            ).format(c=col_ident, t=table_ident)
-            _, st_rows = _run_readonly_sql(q_st)
-            non_null, distinct_c, min_v, avg_v, max_v = st_rows[0]
-            column_stats.append({
-                "column": col_name,
-                "type": col_type,
-                "non_null_count": non_null,
-                "distinct_count": distinct_c,
-                "min": min_v,
-                "avg": avg_v,
-                "max": max_v,
-            })
-        else:
-            q_st = pg_sql.SQL(
-                "SELECT COUNT({c}), COUNT(DISTINCT {c}) FROM {t}"
-            ).format(c=col_ident, t=table_ident)
-            _, st_rows = _run_readonly_sql(q_st)
-            non_null, distinct_c = st_rows[0]
-            column_stats.append({
-                "column": col_name,
-                "type": col_type,
-                "non_null_count": non_null,
-                "distinct_count": distinct_c,
-                "min": None,
-                "avg": None,
-                "max": None,
-            })
+    try:
+        batch_size = 12
+        for start in range(0, len(columns), batch_size):
+            batch_cols = columns[start : start + batch_size]
+            stat_exprs = []
+            for col_info in batch_cols:
+                col_ident = pg_sql.Identifier(col_info["name"])
+                if col_info["type"] in NUMERIC_PG_TYPES:
+                    stat_exprs.extend([
+                        pg_sql.SQL("COUNT({c})").format(c=col_ident),
+                        pg_sql.SQL("COUNT(DISTINCT {c})").format(c=col_ident),
+                        pg_sql.SQL("MIN({c})").format(c=col_ident),
+                        pg_sql.SQL("ROUND(AVG({c})::numeric, 2)").format(c=col_ident),
+                        pg_sql.SQL("MAX({c})").format(c=col_ident),
+                    ])
+                else:
+                    stat_exprs.extend([
+                        pg_sql.SQL("COUNT({c})").format(c=col_ident),
+                        pg_sql.SQL("COUNT(DISTINCT {c})").format(c=col_ident),
+                    ])
+            if stat_exprs:
+                q_st = pg_sql.SQL("SELECT {} FROM {}").format(
+                    pg_sql.SQL(", ").join(stat_exprs),
+                    table_ident,
+                )
+                _, st_rows = _run_readonly_sql(q_st)
+                if st_rows:
+                    flat = st_rows[0]
+                    offset = 0
+                    for col_info in batch_cols:
+                        if col_info["type"] in NUMERIC_PG_TYPES:
+                            non_null, distinct_c, min_v, avg_v, max_v = flat[offset : offset + 5]
+                            offset += 5
+                        else:
+                            non_null, distinct_c = flat[offset : offset + 2]
+                            min_v, avg_v, max_v = None, None, None
+                            offset += 2
+                        column_stats.append({
+                            "column": col_info["name"],
+                            "type": col_info["type"],
+                            "non_null_count": non_null,
+                            "distinct_count": distinct_c,
+                            "min": min_v,
+                            "avg": avg_v,
+                            "max": max_v,
+                        })
+    except HTTPException as exc:
+        logger.warning("Uploaded column_stats batch query failed: %s", exc.detail)
+        section_errors["column_stats"] = exc.detail
 
     # 6. Top / sample records
+    sample_cols = [c["name"] for c in columns]
+    sample_rows = []
     if primary_measure:
         q_sample = pg_sql.SQL(
             "SELECT * FROM {t} ORDER BY {m} DESC NULLS LAST LIMIT 10;"
@@ -571,7 +666,11 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
     else:
         q_sample = pg_sql.SQL("SELECT * FROM {t} LIMIT 10;").format(t=table_ident)
         sample_title = "Sample records"
-    sample_cols, sample_rows = _run_readonly_sql(q_sample)
+    try:
+        sample_cols, sample_rows = _run_readonly_sql(q_sample)
+    except HTTPException as exc:
+        logger.warning("Uploaded sample_records query failed: %s", exc.detail)
+        section_errors["sample_records"] = exc.detail
 
     # 7. Dynamic suggested questions based on actual columns
     suggested = []
@@ -608,13 +707,21 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
             "rows": sample_rows,
         },
         "suggested_questions": suggested[:4],
+        "section_errors": section_errors,
     }
 
 
 @router.get("/dashboard/datasets")
 def list_dashboard_datasets(current_user: dict = Depends(get_current_user)):
     """Return only datasets authorized for the authenticated user."""
-    return {"datasets": list_user_datasets(current_user)}
+    try:
+        return {"datasets": list_user_datasets(current_user)}
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Failed to list dashboard datasets: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Dataset catalog is temporarily unavailable. Please try again shortly.",
+        ) from exc
 
 
 @router.get("/dashboard/dataset-overview")
@@ -627,11 +734,21 @@ def dataset_overview(
 
     with _rls_context_scope(user_context_from_user(current_user)):
         if resolved_id == "ecommerce":
-            summary = dashboard_summary(dataset="ecommerce", current_user=current_user)
-            trend = revenue_trend(dataset="ecommerce", current_user=current_user)
-            top = top_products(limit=5, dataset="ecommerce", current_user=current_user)
-            orders = order_analytics(dataset="ecommerce", current_user=current_user)
-            refunds = refund_analytics(dataset="ecommerce", current_user=current_user)
+            section_errors = {}
+
+            def _safe_section(name, fn, fallback):
+                try:
+                    return fn()
+                except HTTPException as exc:
+                    logger.warning("Ecommerce overview section '%s' failed: %s", name, exc.detail)
+                    section_errors[name] = exc.detail
+                    return fallback
+
+            summary = _safe_section("summary", lambda: dashboard_summary(dataset="ecommerce", current_user=current_user), None)
+            trend = _safe_section("revenue_trend", lambda: revenue_trend(dataset="ecommerce", current_user=current_user), [])
+            top = _safe_section("top_products", lambda: top_products(limit=5, dataset="ecommerce", current_user=current_user), [])
+            orders = _safe_section("order_analytics", lambda: order_analytics(dataset="ecommerce", current_user=current_user), [])
+            refunds = _safe_section("refund_analytics", lambda: refund_analytics(dataset="ecommerce", current_user=current_user), [])
             return {
                 "dataset": "ecommerce",
                 "display_name": "Original E-Commerce Database",
@@ -642,6 +759,7 @@ def dataset_overview(
                 "top_products": top,
                 "order_analytics": orders,
                 "refund_analytics": refunds,
+                "section_errors": section_errors,
                 "suggested_questions": [
                     "What are the top 5 products by revenue?",
                     "How many refunds were issued?",
@@ -661,56 +779,68 @@ def dataset_insights(
     """Generate AI business insights for the currently selected dataset."""
     resolved_id, table_info, _, record = _validate_dataset_selection(current_user, dataset)
 
-    with _rls_context_scope(user_context_from_user(current_user)):
-        if resolved_id == "ecommerce":
-            top = top_products(limit=5, dataset="ecommerce", current_user=current_user)
-            columns = ["product_name", "revenue"]
-            rows = [(item["product_name"], item["revenue"]) for item in top]
-            facts = calculate_result_facts(columns, rows)
-            insights = generate_insights("What are the top 5 products by revenue?", facts)
+    try:
+        with _rls_context_scope(user_context_from_user(current_user)):
+            if resolved_id == "ecommerce":
+                top = top_products(limit=5, dataset="ecommerce", current_user=current_user)
+                columns = ["product_name", "revenue"]
+                rows = [(item["product_name"], item["revenue"]) for item in top]
+                facts = calculate_result_facts(columns, rows)
+                insights = generate_insights("What are the top 5 products by revenue?", facts)
+                return {
+                    "dataset": "ecommerce",
+                    "insights": insights,
+                    "facts": facts,
+                }
+
+            overview = _build_uploaded_overview(resolved_id, table_info, dataset_record=record)
+            public_id = str(record["dataset_id"])
+            if overview["is_empty"]:
+                return {
+                    "dataset": public_id,
+                    "insights": "The selected dataset has no rows yet.",
+                    "facts": {},
+                }
+
+            pb = overview.get("primary_breakdown", {})
+            cols = pb.get("columns", [])
+            rows = pb.get("rows", [])
+
+            if not cols or not rows:
+                sample = overview.get("sample_records", {})
+                cols = sample.get("columns", [])
+                rows = sample.get("rows", [])
+
+            facts = calculate_result_facts(cols, rows)
+            if "message" in facts:
+                return {
+                    "dataset": public_id,
+                    "insights": f"{overview['display_name']} contains {overview['row_count']} rows across {overview['column_count']} columns.",
+                    "facts": facts,
+                }
+
+            question = (
+                overview["suggested_questions"][0]
+                if overview.get("suggested_questions")
+                else f"Summarize key patterns in {overview['display_name']}."
+            )
+            insights = generate_insights(question, facts)
             return {
-                "dataset": "ecommerce",
+                "dataset": public_id,
                 "insights": insights,
                 "facts": facts,
             }
-
-        overview = _build_uploaded_overview(resolved_id, table_info, dataset_record=record)
-        public_id = str(record["dataset_id"])
-        if overview["is_empty"]:
-            return {
-                "dataset": public_id,
-                "insights": "The selected dataset has no rows yet.",
-                "facts": {},
-            }
-
-        pb = overview.get("primary_breakdown", {})
-        cols = pb.get("columns", [])
-        rows = pb.get("rows", [])
-
-        if not cols or not rows:
-            sample = overview.get("sample_records", {})
-            cols = sample.get("columns", [])
-            rows = sample.get("rows", [])
-
-        facts = calculate_result_facts(cols, rows)
-        if "message" in facts:
-            return {
-                "dataset": public_id,
-                "insights": f"{overview['display_name']} contains {overview['row_count']} rows across {overview['column_count']} columns.",
-                "facts": facts,
-            }
-
-        question = (
-            overview["suggested_questions"][0]
-            if overview.get("suggested_questions")
-            else f"Summarize key patterns in {overview['display_name']}."
-        )
-        insights = generate_insights(question, facts)
-        return {
-            "dataset": public_id,
-            "insights": insights,
-            "facts": facts,
-        }
+    except LLMError as exc:
+        logger.warning("Dataset insights Gemini failure (%d): %s", exc.status_code, type(exc).__name__)
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except HTTPException:
+        raise
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Dataset insights DB failure: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Dataset insights are temporarily unavailable.",
+        ) from exc
 
 
 @router.get("/dashboard/summary")
@@ -763,7 +893,15 @@ def dashboard_summary(
                 ) AS average_order_value;
         """
 
-        return run_dashboard_query(sql)[0]
+        rows = run_dashboard_query(sql)
+        return rows[0] if rows else {
+            "total_revenue": 0,
+            "total_orders": 0,
+            "total_customers": 0,
+            "total_refunds": 0,
+            "total_refund_amount": 0,
+            "average_order_value": 0,
+        }
 
 
 @router.get("/dashboard/revenue-trend")

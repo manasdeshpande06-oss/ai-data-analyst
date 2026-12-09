@@ -45,70 +45,29 @@ Authenticated users can explore the built-in e-commerce database or upload their
 - Provides an interactive workspace with Overview, AI Analyst, Data Explorer, and Business Insights views.
 - Implements authentication, CSRF protection, and PostgreSQL Row-Level Security for uploaded dataset isolation.
 
-## System Architecture
-
-Datrix follows a modular, API-driven architecture connecting the frontend, backend processing pipelines, and external data services.
+## System Workflow
 
 ```mermaid
-flowchart TB
-    USER([User])
+flowchart TD
+    A["User submits a question"] --> B["Question Processing"]
+    B --> C["Intent Classification"]
 
-    subgraph FRONTEND["Frontend · Vercel"]
-        UI["Next.js 16<br/>React · TypeScript"]
-        PROXY["Next.js API Proxy"]
-        UI <--> PROXY
-    end
+    C -->|Data Query| D["Generate & Validate SQL"]
+    C -->|Document Query| E["Retrieve Relevant Documents"]
+    C -->|Hybrid Query| F["Process Data & Documents"]
+    C -->|Ambiguous Query| G["Request Clarification"]
 
-    subgraph BACKEND["Backend · Vercel"]
-        API["FastAPI Application"]
-        AUTH["Authentication & Authorization"]
-        ROUTER["Intent Router"]
+    D --> H["Execute Database Query"]
+    E --> I["Generate Contextual Answer"]
+    F --> J["Combine Retrieved Results"]
 
-        subgraph PIPELINES["Processing Pipelines"]
-            DATA["Data Analytics<br/>Schema Retrieval · Text-to-SQL"]
-            DOC["Document Intelligence<br/>Semantic Retrieval · RAG"]
-            HYBRID["Hybrid Processing<br/>Question Decomposition"]
-        end
+    H --> K["Generate Insights"]
+    I --> L["Final Response"]
+    J --> L
+    K --> L
+    G --> L
 
-        VALIDATOR["SQL AST Validation"]
-        SYNTHESIS["Answer & Insight Generation"]
-    end
-
-    subgraph SERVICES["Data & AI Services"]
-        GEMINI["Google Gemini API"]
-        DB[("Neon PostgreSQL")]
-        EMBEDDING["Sentence Transformers"]
-        FAISS[("FAISS Vector Index")]
-        DOCUMENTS[("Business Documents")]
-    end
-
-    USER <--> UI
-    PROXY <--> API
-    API --> AUTH --> ROUTER
-
-    ROUTER -->|DATA| DATA
-    ROUTER -->|DOCUMENT| DOC
-    ROUTER -->|HYBRID| HYBRID
-    ROUTER -->|AMBIGUOUS| API
-
-    DATA --> GEMINI
-    DATA --> VALIDATOR
-    VALIDATOR --> DB
-    DB --> SYNTHESIS
-
-    DOCUMENTS --> FAISS
-    DOC --> EMBEDDING
-    EMBEDDING --> FAISS
-    FAISS --> DOC
-    DOC --> GEMINI
-    GEMINI --> SYNTHESIS
-
-    HYBRID --> DATA
-    HYBRID --> DOC
-
-    SYNTHESIS --> GEMINI
-    SYNTHESIS --> API
-    API -->|SSE Streaming| PROXY
+    L --> M["Display Results to User"]
 ```
 
 **Deployment:** The Next.js frontend and FastAPI backend are deployed independently on Vercel. Neon PostgreSQL provides persistent data storage, while FAISS powers semantic document retrieval.

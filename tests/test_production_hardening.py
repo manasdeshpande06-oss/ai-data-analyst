@@ -413,6 +413,17 @@ class TestChartAndHuggingFaceHardening(unittest.TestCase):
             vector_store._EMBEDDING_MODEL = orig_model
             vector_store.SentenceTransformer = orig_cls
 
+    def test_frontend_and_backend_vercel_configs_isolated(self):
+        import json
+
+        root_cfg = json.loads((PROJECT_ROOT / "vercel.json").read_text(encoding="utf-8"))
+        frontend_cfg = json.loads((PROJECT_ROOT / "frontend" / "vercel.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(root_cfg.get("framework"), "fastapi")
+        self.assertIn("app/main.py", root_cfg.get("functions", {}))
+        self.assertEqual(frontend_cfg.get("framework"), "nextjs")
+        self.assertNotIn("functions", frontend_cfg)
+
 
 if __name__ == "__main__":
     unittest.main()

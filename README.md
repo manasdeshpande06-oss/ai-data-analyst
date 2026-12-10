@@ -2,151 +2,196 @@
 
 ### AI-Powered Data Analytics Platform | Natural Language to Actionable Insights
 
-Datrix is an AI-powered data analytics platform that enables users to explore structured datasets and business documents through natural-language conversations.
+**Datrix** is an AI-powered data analytics platform that transforms natural-language questions into actionable business insights by combining structured data analysis, document intelligence, and interactive visualizations.
 
-It combines **Large Language Models (LLMs), Text-to-SQL, Retrieval-Augmented Generation (RAG), semantic search, and interactive analytics** to make data analysis more accessible without requiring users to write SQL manually.
+The platform integrates **Large Language Models (LLMs), Text-to-SQL, Retrieval-Augmented Generation (RAG), semantic search, and PostgreSQL** into a unified conversational analytics experience.
 
-Users can upload CSV datasets, ask analytical questions, retrieve information from business documents, and explore dataset-aware dashboards through a unified interface.
+Users can upload CSV datasets, ask questions about their data, retrieve information from business documents, and explore dataset-aware dashboards without manually writing SQL queries.
 
-**Tech Stack:** Python · FastAPI · PostgreSQL · Llama 3.2 · Ollama · FAISS · Sentence Transformers · Next.js · React · TypeScript
+**Live Application:** https://datrix-alpha.vercel.app
 
-https://datrix-alpha.vercel.app
+**Backend API:** https://datrix-api.vercel.app
+
+**Repository:** https://github.com/manasdeshpande06-oss/ai-data-analyst
 
 ---
 
 ## 1. Project Overview
 
-Traditional data analysis often requires knowledge of SQL, database schemas, and separate reporting tools.
+Traditional business analytics often requires users to understand database schemas, write SQL queries, and navigate separate reporting tools.
 
-Datrix addresses this problem through a conversational analytics workflow.
+Datrix simplifies this process through an AI-driven analytical workflow.
 
-Instead of manually writing database queries or searching through business documents, users can ask questions in natural language. The application identifies the type of question, retrieves the relevant context, and executes the appropriate analytical workflow.
+Users interact with their data through natural language. The application identifies the intent behind each question, retrieves relevant context, and routes the request through the appropriate processing pipeline.
 
-The platform supports three primary information-processing capabilities:
+The platform supports three primary analytical capabilities:
 
-- **Structured data analysis:** Natural-language questions converted into SQL queries.
-- **Document intelligence:** Semantic retrieval and question answering over business documents.
-- **Hybrid analysis:** Combines structured data and document context to answer questions requiring both sources.
+- **Structured Data Analysis:** Converts natural-language questions into SQL queries and executes them against PostgreSQL.
+- **Document Intelligence:** Retrieves relevant information from business documents using semantic search and RAG.
+- **Hybrid Analysis:** Combines structured database results with relevant document context to answer questions requiring multiple information sources.
 
-The application also supports uploaded datasets, user-specific dataset management, and interactive analytical dashboards.
+Datrix also supports CSV ingestion, user-specific dataset management, interactive dashboards, and automated business insights.
 
 ## 2. Key Features
 
-### Natural Language to SQL
+### 2.1 Natural Language to SQL
 
-- Converts natural-language questions into SQL using Llama 3.2.
-- Retrieves relevant database schema information to provide context for SQL generation.
+Enables users to perform database analysis through conversational queries.
+
+- Converts natural-language questions into SQL using Gemini.
+- Retrieves relevant database schema information to provide context for query generation.
 - Validates generated SQL before execution.
 - Executes analytical queries against PostgreSQL.
-- Presents query results and analytical summaries through the interface.
+- Processes query results and generates contextual analytical summaries.
+- Supports questions involving aggregations, filtering, grouping, and business metrics.
 
-### Dynamic Dataset Analysis
+### 2.2 Dynamic Dataset Analysis
+
+Supports analysis of user-uploaded CSV datasets.
 
 - Upload CSV files and ingest their contents into PostgreSQL.
 - Automatically inspect uploaded table structures.
+- Infer column data types during ingestion.
 - Discover and select available datasets.
 - Perform dataset-specific analytical queries.
-- Generate KPIs, summaries, trends, and visualisations based on available data.
+- Generate KPIs, summaries, trends, and visualizations based on the active dataset.
+- Maintain user-specific dataset ownership and access isolation.
 
-### Retrieval-Augmented Generation (RAG)
+### 2.3 Retrieval-Augmented Generation (RAG)
+
+Enables question answering over business documents.
 
 - Loads business policy documents into the document-processing pipeline.
 - Splits documents into smaller chunks for retrieval.
-- Generates vector embeddings using Sentence Transformers.
-- Uses FAISS for semantic similarity search.
-- Retrieves relevant document context for question answering.
-- Grounds document-based responses in retrieved information.
+- Generates semantic embeddings using Sentence Transformers.
+- Uses FAISS for vector similarity search.
+- Retrieves relevant document context for incoming questions.
+- Generates context-aware responses grounded in retrieved information.
 
-### Intelligent Query Routing
+### 2.4 Intelligent Query Routing
 
-Datrix includes an intent-routing layer that classifies incoming questions into four categories.
+Datrix implements an intent-routing layer that classifies incoming questions into four categories.
 
-| Intent | Purpose |
+| Intent | Processing Strategy |
 |---|---|
 | DATA | Structured database analysis |
-| DOCUMENT | Business document retrieval |
-| HYBRID | Combines structured data and document context |
+| DOCUMENT | Document retrieval and question answering |
+| HYBRID | Combines database analysis and document retrieval |
 | AMBIGUOUS | Identifies questions requiring clarification |
 
-This routing layer determines which processing pipeline should handle a user's question.
+The routing layer determines which analytical pipeline should process a request, avoiding unnecessary execution of unrelated workflows.
 
-### Interactive Analytics Dashboard
+### 2.5 Interactive Analytics Dashboard
 
-- Dataset-aware KPI cards.
-- Interactive charts and visualisations.
+Provides dataset-aware analytical visualizations.
+
+- Dataset-specific KPI cards.
+- Interactive charts and visualizations.
+- Revenue, sales, and business performance analysis.
 - Trend and category-level analysis.
 - Business insights and column statistics.
 - Sample records and data exploration.
-- Dashboard updates when the active dataset changes.
+- Dashboard updates based on the active dataset.
 
-### Application Security
+### 2.6 Application Security
+
+Implements authentication and database-level access controls.
 
 - User authentication and session management.
 - CSRF protection for authenticated operations.
-- PostgreSQL Row-Level Security for dataset isolation.
+- PostgreSQL Row-Level Security (RLS).
 - User-specific dataset ownership and access checks.
+- Separate database roles for ingestion and read-only analytical operations.
 
 ## 3. System Architecture
 
-Datrix uses a modular architecture that separates frontend interaction, backend processing, structured data analysis, and document retrieval.
+Datrix follows a modular architecture separating frontend interaction, backend orchestration, structured data processing, and document retrieval.
+
+### High-Level Architecture
 
 ```mermaid
 flowchart TD
-    A[User] --> B[Next.js Frontend]
-    B --> C[FastAPI Backend]
-    C --> D[Intent Router]
+    U[User] --> FE[Next.js Frontend]
+    FE --> API[FastAPI Backend]
 
-    D -->|DATA| E[Schema Retriever]
-    E --> F[Llama 3.2]
-    F --> G[SQL Validator]
-    G --> H[PostgreSQL]
-    H --> I[Result Analyzer]
+    API --> AUTH[Authentication and Access Control]
+    API --> IR[Intent Router]
 
-    D -->|DOCUMENT| J[Document Processing]
-    J --> K[Sentence Transformers]
-    K --> L[FAISS Search]
-    L --> M[RAG Answer Generation]
+    IR -->|DATA| SCHEMA[Schema Retriever]
+    SCHEMA --> LLM[Gemini]
+    LLM --> VALIDATOR[SQL Validation]
+    VALIDATOR --> DB[(Neon PostgreSQL)]
+    DB --> RESULT[Result Analyzer]
 
-    D -->|HYBRID| E
-    D -->|HYBRID| L
+    IR -->|DOCUMENT| DOC[Document Processing]
+    DOC --> EMBED[Sentence Transformers]
+    EMBED --> FAISS[FAISS Vector Search]
+    FAISS --> RAG[RAG Answer Generation]
 
-    I --> N[Analytical Response]
-    M --> N
-    N --> B
+    IR -->|HYBRID| SCHEMA
+    IR -->|HYBRID| FAISS
+
+    RESULT --> RESPONSE[Analytical Response]
+    RAG --> RESPONSE
+    RESPONSE --> FE
+
+    DB --> DASH[Dashboard Data Services]
+    DASH --> FE
 ```
+
+### Component Responsibilities
+
+| Component | Responsibility |
+|---|---|
+| Next.js Frontend | User interface, authentication flows, analytics dashboards, and API communication |
+| FastAPI Backend | API endpoints, request orchestration, and analytical processing |
+| Intent Router | Classifies questions into DATA, DOCUMENT, HYBRID, or AMBIGUOUS |
+| Schema Retriever | Identifies relevant database tables and columns |
+| Gemini | Natural-language understanding, SQL generation, and response generation |
+| SQL Validator | Validates generated SQL before execution |
+| PostgreSQL | Stores application data and uploaded datasets |
+| Sentence Transformers | Generates semantic embeddings |
+| FAISS | Performs vector similarity search |
+| RAG Pipeline | Generates document-grounded responses |
+| Result Analyzer | Processes query results into analytical summaries |
+| Dashboard Services | Retrieves dataset-aware KPIs, statistics, and chart data |
 
 ### Analytical Request Lifecycle
 
-1. The user submits a natural-language question through the frontend.
-2. The FastAPI backend receives the request.
-3. The intent router determines whether the request requires structured data, document retrieval, or both.
-4. For structured questions, the schema retriever identifies relevant tables and columns.
-5. The LLM generates an SQL query using the retrieved schema context.
+1. The user submits a natural-language question through the Next.js frontend.
+2. The FastAPI backend receives and processes the request.
+3. The intent router determines the appropriate analytical workflow.
+4. For structured questions, the schema retriever identifies relevant database tables and columns.
+5. Gemini generates an SQL query using the retrieved schema context.
 6. The SQL validation layer checks the generated query before execution.
-7. PostgreSQL executes the query and returns structured results.
-8. The result-analysis components generate analytical summaries and insights.
-9. For document questions, FAISS retrieves relevant document chunks and the RAG pipeline generates a contextual response.
-10. The frontend presents the resulting information.
+7. PostgreSQL executes the validated query and returns structured results.
+8. Result-analysis components process the returned data and generate analytical summaries.
+9. For document questions, the RAG pipeline retrieves relevant document chunks through FAISS.
+10. For hybrid questions, structured results and retrieved document context are combined.
+11. The frontend presents the resulting information to the user.
 
 ## 4. Technology Stack
 
 | Layer | Technologies |
 |---|---|
-| Frontend | Next.js, React, TypeScript |
-| Backend | Python, FastAPI |
-| Database | PostgreSQL |
-| LLM | Llama 3.2 |
-| Model Runtime | Ollama |
+| Frontend | Next.js 16, React 19, TypeScript |
+| Backend | Python 3.12, FastAPI |
+| Database | PostgreSQL, Neon |
+| LLM Integration | Google Gemini API |
 | Embeddings | Sentence Transformers |
-| Vector Search | FAISS |
-| Data Processing | Python, SQL |
-| Visualisation | Recharts |
+| Vector Database | FAISS |
+| Data Processing | Python, Pandas, SQL |
+| SQL Validation | pglast |
+| Visualization | Recharts, Plotly |
 | API Communication | REST, Server-Sent Events |
+| Authentication | Session-based authentication, CSRF protection |
+| Database Security | PostgreSQL Row-Level Security |
+| Deployment | Vercel |
 | Version Control | Git, GitHub |
 
 ## 5. Example Use Cases
 
-**Structured Data Analysis**
+### Structured Data Analysis
 
 - How many orders are present in the database?
 - Which categories generate the highest revenue?
@@ -154,26 +199,52 @@ flowchart TD
 - Show monthly performance trends.
 - Which products have the highest sales?
 
-**Document Intelligence**
+### Document Intelligence
 
 - What is the return policy?
 - What are the shipping guidelines?
 - Explain the seller policy.
 - What does the payment policy specify?
 
-**Hybrid Analysis**
+### Hybrid Analysis
 
 - Compare sales performance with the relevant business policies.
-- Analyse structured business data alongside supporting document information.
+- Analyze structured business data alongside supporting document information.
 
-**Uploaded Dataset Analysis**
+### Uploaded Dataset Analysis
 
 - Upload an employee, sales, or other CSV dataset.
 - Select the uploaded dataset.
 - Ask questions about its columns and records.
-- Explore the resulting analytical summaries and visualisations.
+- Explore analytical summaries and visualizations generated from the dataset.
 
-## 6. Project Structure
+## 6. Database and Data Management
+
+Datrix uses PostgreSQL as its primary relational database.
+
+The application supports both application-managed data and dynamically uploaded datasets.
+
+### Dataset Management
+
+- CSV ingestion into PostgreSQL.
+- Dynamic table and schema inspection.
+- Column data-type inference.
+- Dataset discovery and selection.
+- User-specific dataset ownership.
+- Dataset-aware analytical queries.
+
+### Database Access Control
+
+The database architecture uses separate roles for different operations:
+
+| Database Role | Responsibility |
+|---|---|
+| `ai_analyst_ingest` | Dataset ingestion and permitted write operations |
+| `ai_analyst_readonly` | Read-only analytical query execution |
+
+PostgreSQL Row-Level Security provides an additional layer of isolation for user-uploaded datasets.
+
+## 7. Project Structure
 
 ```text
 ai-data-analyst/
@@ -216,20 +287,22 @@ ai-data-analyst/
 ├── tests/
 ├── vector_db/
 │
+├── pyproject.toml
+├── uv.lock
 ├── requirements.txt
 ├── requirements-lock.txt
 ├── RUN_INSTRUCTIONS.md
 └── README.md
 ```
 
-## 7. Getting Started
+## 8. Local Development Setup
 
 ### Prerequisites
 
 - Python 3.12
 - Node.js and npm
-- PostgreSQL
-- Ollama
+- PostgreSQL database
+- Google Gemini API key
 
 ### Clone the Repository
 
@@ -249,25 +322,39 @@ source .venv312/bin/activate
 pip install -r requirements.txt
 ```
 
+### Configure the Backend
+
+Configure the required environment variables for:
+
+- PostgreSQL connection details.
+- Database ingestion and read-only credentials.
+- Google Gemini API authentication.
+- Application authentication secrets.
+- Environment-specific settings.
+
+The application uses environment variables rather than hardcoded credentials.
+
 ### Configure PostgreSQL
 
-1. Install and start PostgreSQL.
-2. Create the application database.
-3. Configure the backend environment variables.
-4. Apply the required database schema and migrations.
-5. Configure the required database roles and permissions.
+1. Create or configure a PostgreSQL database.
+2. Apply the required database schema and migrations.
+3. Configure the application database roles and permissions.
+4. Enable the required Row-Level Security policies.
+5. Configure the backend database connection settings.
 
-Refer to `RUN_INSTRUCTIONS.md` for the project's setup details.
+Refer to `RUN_INSTRUCTIONS.md` and the database migration files for the project-specific setup procedure.
 
-### Configure Ollama
+### Configure the Frontend
 
-Install Ollama and download the required model:
+Open another terminal:
 
 ```bash
-ollama pull llama3.2
+cd frontend
+
+npm install
 ```
 
-Ensure Ollama is running before starting the backend.
+Configure the frontend API connection to point to the local FastAPI backend.
 
 ### Start the Backend
 
@@ -287,13 +374,9 @@ API documentation:
 
 ### Start the Frontend
 
-Open another terminal:
+From the `frontend` directory:
 
 ```bash
-cd frontend
-
-npm install
-
 npm run dev
 ```
 
@@ -301,83 +384,168 @@ Frontend:
 
 `http://localhost:3000`
 
-**Configuration note:** Configure the required environment variables for the backend and frontend before starting the application. Never commit actual credentials, API keys, or secret environment files.
+**Configuration note:** Set the required backend and frontend environment variables before starting the application. Never commit actual credentials, API keys, passwords, or secret environment files.
 
-## 8. Testing and Evaluation
+## 9. Testing and Evaluation
 
-Datrix includes testing and evaluation infrastructure for its backend and AI-powered analytical workflows.
+Datrix includes automated testing infrastructure for backend functionality, database operations, authentication, data ingestion, and production reliability.
 
 ### Software Testing
 
-The project includes tests covering:
+The test suite covers:
 
-- Backend functionality.
+- Backend API functionality.
 - CSV ingestion and validation.
-- Authentication and user-level dataset isolation.
-- Dataset management and analytical workflows.
+- Authentication and session handling.
+- User-level dataset isolation.
+- SQL generation and validation.
+- Query-processing workflows.
+- Dashboard data processing.
+- Hybrid analytical workflows.
+- Production error handling.
+- Deployment configuration checks.
 
-The backend test suite previously recorded 16 passing tests. Test results should be re-run against the current version before being treated as a current release metric.
+Run the backend test suite using:
+
+```bash
+python -m unittest discover -s tests -p "test_*.py" -v
+```
 
 ### AI Evaluation Infrastructure
 
-The repository includes an SQL evaluation framework with test cases, reference results, and evaluation scripts.
-
-Relevant evaluation areas include:
+The repository also includes an SQL evaluation framework with test cases, reference results, and evaluation scripts.
 
 | Evaluation Area | Objective |
 |---|---|
 | SQL Correctness | Compare generated query results against expected results |
 | Schema Retrieval | Assess retrieval of relevant tables and columns |
-| Intent Classification | Evaluate DATA, DOCUMENT, HYBRID and AMBIGUOUS routing |
+| Intent Classification | Evaluate DATA, DOCUMENT, HYBRID, and AMBIGUOUS routing |
 | RAG Retrieval | Assess relevance of retrieved document chunks |
 | Answer Grounding | Check whether responses are supported by retrieved context or query results |
 
-Formal quantitative AI evaluation results are not currently reported as a verified benchmark.
+The evaluation infrastructure supports systematic testing of analytical workflows. Formal quantitative AI accuracy benchmarks are not claimed in this README.
 
-## 9. Deployment Architecture
+## 10. Deployment Architecture
 
-The current application uses a split deployment architecture:
+Datrix uses a split cloud deployment architecture.
 
-- **Frontend:** Next.js application deployed on Vercel.
-- **Backend:** FastAPI running on the developer's local machine.
-- **Public backend connectivity:** ngrok HTTPS tunnel.
-- **Database and LLM runtime:** PostgreSQL and Ollama running in the local development environment.
+### Frontend
 
-The frontend communicates with the backend through the configured API proxy.
+- Framework: Next.js.
+- Hosting: Vercel.
+- Project Root Directory: `frontend/`.
+- Application: https://datrix-alpha.vercel.app
 
-**Deployment limitation:** The backend currently depends on the developer's machine being online, with FastAPI and ngrok running. This is a demonstration deployment rather than an independently hosted, always-available production backend.
+### Backend
 
-## 10. Engineering Challenges and Learning
+- Framework: FastAPI.
+- Hosting: Vercel.
+- Application: https://datrix-api.vercel.app
+- API documentation: https://datrix-api.vercel.app/docs
 
-Key engineering areas explored during development include:
+### Database
 
-- Designing a schema-aware Text-to-SQL pipeline.
-- Separating structured database queries from unstructured document retrieval.
-- Building an intent router for multiple AI processing paths.
-- Managing dynamically uploaded datasets in PostgreSQL.
-- Implementing user-level database isolation.
-- Validating LLM-generated SQL before execution.
-- Integrating a local LLM runtime with a web application.
-- Connecting a deployed frontend to a locally hosted backend.
+- Database: PostgreSQL.
+- Hosting: Neon.
+- Connection: Secure PostgreSQL connections with the configured database roles and permissions.
 
-## 11. Current Limitations and Future Improvements
+### AI and Retrieval Services
 
-Current areas for improvement include:
+- LLM integration through the Google Gemini API.
+- Semantic embeddings through Sentence Transformers.
+- Vector similarity search through FAISS.
+
+The frontend communicates with the backend through the configured API proxy. The backend handles authentication, query processing, database access, document retrieval, and analytical response generation.
+
+### Deployment Overview
+
+```mermaid
+flowchart TD
+    USER[User Browser]
+
+    subgraph VERCEL_FRONTEND["Vercel - Frontend"]
+        NEXT[Next.js Application]
+        PROXY[API Proxy]
+        NEXT --> PROXY
+    end
+
+    subgraph VERCEL_BACKEND["Vercel - Backend"]
+        FASTAPI[FastAPI Application]
+        AUTH[Authentication]
+        ROUTER[Query Processing]
+        FASTAPI --> AUTH
+        FASTAPI --> ROUTER
+    end
+
+    subgraph EXTERNAL["External Services"]
+        NEON[(Neon PostgreSQL)]
+        GEMINI[Google Gemini API]
+        VECTOR[FAISS Vector Search]
+        EMBED[Sentence Transformers]
+    end
+
+    USER --> NEXT
+    PROXY --> FASTAPI
+
+    ROUTER --> NEON
+    ROUTER --> GEMINI
+    ROUTER --> EMBED
+    EMBED --> VECTOR
+    VECTOR --> ROUTER
+```
+
+## 11. Engineering Challenges and Technical Decisions
+
+Key engineering areas explored during the development of Datrix include:
+
+**Schema-Aware Text-to-SQL**
+
+Designing a query-generation pipeline that retrieves relevant database schema context before generating SQL, followed by SQL validation and controlled execution.
+
+**Multi-Path AI Orchestration**
+
+Separating structured data analysis, document retrieval, and hybrid workflows through an intent-routing layer.
+
+**Retrieval-Augmented Generation**
+
+Implementing document chunking, semantic embeddings, vector similarity search, and context-grounded answer generation.
+
+**Dynamic Data Ingestion**
+
+Handling user-uploaded CSV files, schema inspection, data-type inference, and dynamic PostgreSQL table management.
+
+**Database Security**
+
+Implementing authentication, separate database roles, and PostgreSQL Row-Level Security to support user-level dataset isolation.
+
+**Production Deployment**
+
+Deploying a separate Next.js frontend and FastAPI backend, configuring Vercel build environments, and integrating Neon PostgreSQL with production database connections.
+
+**Production Reliability**
+
+Improving database connection handling, transient error recovery, LLM request retries, dashboard query efficiency, API error handling, and chart rendering reliability.
+
+## 12. Current Limitations and Future Improvements
+
+Potential areas for continued development include:
 
 - Improving SQL generation accuracy for complex analytical questions.
+- Expanding quantitative Text-to-SQL and RAG evaluation.
 - Strengthening metric-aware business insight generation.
-- Improving date-format detection and analytical handling.
-- Expanding quantitative RAG and Text-to-SQL evaluation.
-- Supporting larger CSV uploads.
-- Moving the backend and model runtime to persistent cloud infrastructure.
+- Supporting larger CSV uploads through scalable ingestion workflows.
+- Improving analytical handling of complex date formats.
+- Adding usage analytics and query-performance monitoring.
+- Expanding document formats and retrieval capabilities.
+- Further optimizing cold-start behavior and production response times.
 
-These are ongoing engineering improvements rather than features claimed as already completed.
+These are areas for future development, not features claimed as already completed.
 
-## 12. Application Screenshots
+## 13. Application Screenshots
 
 ### Overview Dashboard
 
-Dataset-specific KPIs, summaries, and interactive visualisations.
+Dataset-specific KPIs, summaries, and interactive visualizations.
 
 ![Overview Dashboard 1](screenshots/Overview%201.png)
 
@@ -399,18 +567,24 @@ Explore uploaded datasets and their underlying records.
 
 ### Business Insights
 
-Explore analytical summaries and insights.
+Explore analytical summaries and business insights.
 
 ![Business Insights](screenshots/BusinessInsights.png)
 
 ---
 
-## About
+## 14. About
 
 **Manas Deshpande**
 
 Computer Engineering Student | AI & Data Analytics
 
-Interested in building practical AI applications involving LLMs, retrieval systems, data engineering, and intelligent analytics.
+Interested in developing practical AI applications involving Large Language Models, Retrieval-Augmented Generation, data engineering, and intelligent analytics.
 
-[GitHub Profile](https://github.com/manasdeshpande06-oss)
+**GitHub:** https://github.com/manasdeshpande06-oss
+
+**Live Project:** https://datrix-alpha.vercel.app
+
+---
+
+*Datrix — From Natural Language to Actionable Data Insights.*

@@ -109,34 +109,31 @@ Datrix follows a modular architecture separating frontend interaction, backend o
 
 ### High-Level Architecture
 
+## 3. System Architecture
+
 ```mermaid
 flowchart TD
-    U[User] --> FE[Next.js Frontend]
-    FE --> API[FastAPI Backend]
+    A[User] --> B[Next.js Frontend]
+    B --> C[FastAPI Backend]
+    C --> D[Intent Router]
 
-    API --> AUTH[Authentication and Access Control]
-    API --> IR[Intent Router]
+    D -->|DATA| E[Schema Retrieval]
+    E --> F[Gemini]
+    F --> G[SQL Validation]
+    G --> H[(PostgreSQL)]
+    H --> I[Result Analysis]
 
-    IR -->|DATA| SCHEMA[Schema Retriever]
-    SCHEMA --> LLM[Gemini]
-    LLM --> VALIDATOR[SQL Validation]
-    VALIDATOR --> DB[(Neon PostgreSQL)]
-    DB --> RESULT[Result Analyzer]
+    D -->|DOCUMENT| J[Document Processing]
+    J --> K[Sentence Transformers]
+    K --> L[FAISS]
+    L --> M[RAG Response]
 
-    IR -->|DOCUMENT| DOC[Document Processing]
-    DOC --> EMBED[Sentence Transformers]
-    EMBED --> FAISS[FAISS Vector Search]
-    FAISS --> RAG[RAG Answer Generation]
+    D -->|HYBRID| E
+    D -->|HYBRID| L
 
-    IR -->|HYBRID| SCHEMA
-    IR -->|HYBRID| FAISS
-
-    RESULT --> RESPONSE[Analytical Response]
-    RAG --> RESPONSE
-    RESPONSE --> FE
-
-    DB --> DASH[Dashboard Data Services]
-    DASH --> FE
+    I --> N[Final Response]
+    M --> N
+    N --> B
 ```
 
 ### Component Responsibilities

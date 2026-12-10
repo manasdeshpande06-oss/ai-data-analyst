@@ -1,0 +1,2009 @@
+{
+  "evaluation_date": "2026-12-10T10:37:59.018270+00:00",
+  "gemini_model": "gemini-3.5-flash-lite",
+  "embedding_model": "all-MiniLM-L6-v2",
+  "vector_db": {
+    "index_path": "/Users/manasdeshpande/ai-data-analyst/vector_db/documents.index",
+    "metadata_path": "/Users/manasdeshpande/ai-data-analyst/vector_db/metadata.pkl",
+    "vector_count": 13,
+    "chunk_count": 13,
+    "documents": [
+      "payment_policy.txt",
+      "return_policy.txt",
+      "seller_policy.txt",
+      "shipping_policy.txt"
+    ],
+    "index_modified_utc": "2026-10-27T16:12:06.891231+00:00"
+  },
+  "total_questions": 30,
+  "retrieval": {
+    "retrieval_errors": 0,
+    "retrieval_failures_at_5": 0,
+    "recall_at_3_pct": 96.67,
+    "recall_at_5_pct": 100.0,
+    "mrr": 0.975,
+    "pipeline_source_match_pct": 96.67
+  },
+  "answer_deterministic": {
+    "answer_evaluated": 30,
+    "answer_generation_failures": 0,
+    "answer_skipped": 0,
+    "citation_match_pct": 96.67,
+    "deterministic_criteria_pass_pct": 93.33,
+    "avg_key_concept_coverage": 0.9
+  },
+  "answer_llm_judge": {
+    "method": "Gemini LLM-as-a-Judge (binary grounded_in_context & answer_correct against retrieved chunks and expected supporting info)",
+    "judge_evaluated": 30,
+    "judge_failures": 0,
+    "judge_skipped": 0,
+    "groundedness_rate_over_all_pct": 100.0,
+    "answer_correctness_over_all_pct": 96.67,
+    "groundedness_rate_over_judged_pct": 100.0,
+    "answer_correctness_over_judged_pct": 96.67
+  },
+  "results": [
+    {
+      "id": 1,
+      "question": "When is payment authorization performed for a customer order?",
+      "difficulty": "easy",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "Payment authorization is performed when an order is placed.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5882
+        },
+        {
+          "rank": 2,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5604
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.3436
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.312
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.2859
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Payment authorization is performed when an order is placed.\n\nSources:\n- payment_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "authorization",
+        "order is placed"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the retrieved context and expected supporting info by stating that payment authorization is performed when an order is placed."
+    },
+    {
+      "id": 2,
+      "question": "What happens to an order if payment authorization fails?",
+      "difficulty": "easy",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "An order may be cancelled if payment authorization fails.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5528
+        },
+        {
+          "rank": 2,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5092
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3329
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.33
+        },
+        {
+          "rank": 5,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.3288
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "An order may be cancelled if payment authorization fails.\n\nSources:\n- payment_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "cancelled",
+        "fails"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the policy stated in the retrieved context that an order may be cancelled if payment authorization fails."
+    },
+    {
+      "id": 3,
+      "question": "What payment statuses can appear on an order?",
+      "difficulty": "easy",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "A payment may be marked as successful, pending, failed, or refunded.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5945
+        },
+        {
+          "rank": 2,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5278
+        },
+        {
+          "rank": 3,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3214
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.3206
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3191
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "successful, pending, failed, or refunded.\n\nSources:\n- payment_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "successful",
+        "pending",
+        "failed",
+        "refunded"
+      ],
+      "total_key_concepts": 4,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately lists the payment statuses found in the retrieved context and expected supporting info."
+    },
+    {
+      "id": 4,
+      "question": "Through which payment channel are approved refunds generally processed?",
+      "difficulty": "medium",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "Approved refunds are generally processed through the original payment method where possible.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.6901
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5465
+        },
+        {
+          "rank": 3,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4875
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.4711
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4275
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Through the original payment method where possible.\n\nSources:\n- payment_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "original payment method"
+      ],
+      "total_key_concepts": 1,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the context stating that approved refunds are generally processed through the original payment method where possible."
+    },
+    {
+      "id": 5,
+      "question": "Why can the time required for a payment refund to appear vary?",
+      "difficulty": "medium",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "The time required for the refund to appear may vary depending on the payment provider or financial institution.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5565
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.5146
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4995
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4326
+        },
+        {
+          "rank": 5,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.3621
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt",
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "The time required for the refund to appear may vary depending on the payment provider or financial institution (or payment method and financial institution).\n\nSources:\n- payment_policy.txt\n- return_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt",
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "payment provider",
+        "financial institution"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the reasons provided in the retrieved context regarding why refund times vary."
+    },
+    {
+      "id": 6,
+      "question": "Are the same payment methods always available to every customer?",
+      "difficulty": "medium",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "Available payment methods may vary depending on location and transaction conditions.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5912
+        },
+        {
+          "rank": 2,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3976
+        },
+        {
+          "rank": 3,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 0,
+          "score": 0.285
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.2635
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 2,
+          "score": 0.2415
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "No, available payment methods may vary depending on location and transaction conditions.\n\nSources:\n- payment_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "location",
+        "transaction conditions"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer directly addresses the question and is fully supported by the retrieved context, which states that available payment methods may vary based on location and transaction conditions."
+    },
+    {
+      "id": 7,
+      "question": "What security precautions must customers follow with payment credentials?",
+      "difficulty": "easy",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "Customers should not share passwords, payment credentials, or authentication codes with other people.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5199
+        },
+        {
+          "rank": 2,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4623
+        },
+        {
+          "rank": 3,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3713
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3172
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.2967
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Customers should not share their payment credentials with other people.\n\nSources:\n- payment_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "payment credentials"
+      ],
+      "total_key_concepts": 3,
+      "key_concept_coverage": 0.3333,
+      "deterministic_criteria_passed": false,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the security guideline in the retrieved context that customers must not share payment credentials with others."
+    },
+    {
+      "id": 8,
+      "question": "Where can customers check the payment status of their order?",
+      "difficulty": "medium",
+      "expected_document": "payment_policy.txt",
+      "expected_supporting_info": "Customers can view the payment status associated with their order, which may be successful, pending, failed, or refunded.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5831
+        },
+        {
+          "rank": 2,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5779
+        },
+        {
+          "rank": 3,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3701
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.3618
+        },
+        {
+          "rank": 5,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.3301
+        }
+      ],
+      "pipeline_selected_sources": [
+        "payment_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Customers can view the payment status associated with their order.\n\nSources:\n- payment_policy.txt",
+      "cited_sources": [
+        "payment_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "payment status",
+        "order"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the information in the retrieved context regarding where customers can view their payment status."
+    },
+    {
+      "id": 9,
+      "question": "How many days after receiving a product can a customer request a return?",
+      "difficulty": "easy",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "Customers may request a return within 30 days of receiving a product.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.767
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5611
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.5273
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.4838
+        },
+        {
+          "rank": 5,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4445
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Within 30 days of receiving a product.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "30 days",
+        "receiving"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately states the 30-day return window, which is directly supported by the retrieved context."
+    },
+    {
+      "id": 10,
+      "question": "What condition must returned products generally be in for standard return eligibility?",
+      "difficulty": "medium",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "Products must generally be unused and in their original condition with the original packaging.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.6454
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.62
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5633
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5256
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3853
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Products must generally be unused and in their original condition with the original packaging.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "unused",
+        "original condition",
+        "original packaging"
+      ],
+      "total_key_concepts": 3,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the condition required for standard returns as stated in the retrieved context and matches the expected supporting info."
+    },
+    {
+      "id": 11,
+      "question": "What details are required when submitting a return request?",
+      "difficulty": "easy",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "Customers must provide the order ID and product information when submitting a return request, and the request is reviewed before approval.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.6211
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.55
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.5214
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5002
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4507
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "The order ID and product information are required when submitting a return request.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "order id",
+        "product information"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately states that the order ID and product information are required, which is fully supported by the retrieved context."
+    },
+    {
+      "id": 12,
+      "question": "When are refunds normally issued for approved product returns?",
+      "difficulty": "medium",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "Approved returns are eligible for a refund based on the amount paid and are normally processed after the returned product has been received and inspected.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.7008
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.6766
+        },
+        {
+          "rank": 3,
+          "filename": "payment_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5687
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5364
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.5053
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Refunds are normally processed after the returned product has been received and inspected.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "received",
+        "inspected"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the policy stated in the retrieved context that refunds are normally processed after the returned product is received and inspected."
+    },
+    {
+      "id": 13,
+      "question": "Under what exception can non-returnable products be returned?",
+      "difficulty": "hard",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "Products marked as non-returnable are not eligible for standard returns unless the product is damaged or defective.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.6385
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5887
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4958
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.442
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.3284
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Non-returnable products can be returned if the product is damaged or defective.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "damaged",
+        "defective"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately states that non-returnable products can be returned if they are damaged or defective, which is directly supported by the retrieved context."
+    },
+    {
+      "id": 14,
+      "question": "Who may be responsible for return shipping if an item arrives damaged or incorrectly delivered?",
+      "difficulty": "medium",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "For products that are damaged, defective, or incorrectly delivered, the seller may be responsible for return shipping.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.7306
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.6862
+        },
+        {
+          "rank": 3,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5315
+        },
+        {
+          "rank": 4,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5029
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5017
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "The seller.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "seller"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 0.5,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer correctly identifies that the seller may be responsible for return shipping in cases of damaged or incorrectly delivered items, which is supported by the retrieved context."
+    },
+    {
+      "id": 15,
+      "question": "Who pays for return shipping when the return is not due to damage, defect, or wrong delivery?",
+      "difficulty": "hard",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "For other reasons, the customer may be responsible for return shipping costs.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.7093
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.6719
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5135
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4751
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4434
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "the customer may be responsible for return shipping costs.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "customer",
+        "return shipping"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately states that the customer may be responsible for return shipping costs for other reasons, which is directly supported by the retrieved context."
+    },
+    {
+      "id": 16,
+      "question": "What can exclude certain products from standard return eligibility even within the return window?",
+      "difficulty": "hard",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "Certain products may be excluded from return eligibility based on product category or seller-specific conditions, or marked as non-returnable.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5272
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.4954
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4308
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4065
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 2,
+          "score": 0.2745
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Certain products may be excluded from return eligibility based on product category or seller-specific conditions.\n\nSources:\n- return_policy.txt",
+      "cited_sources": [
+        "return_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "product category",
+        "seller-specific conditions"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the policy stated in the retrieved context that products can be excluded from return eligibility based on product category or seller-specific conditions."
+    },
+    {
+      "id": 17,
+      "question": "What remedies are available for approved damaged or defective product claims?",
+      "difficulty": "medium",
+      "expected_document": "return_policy.txt",
+      "expected_supporting_info": "Customers should report damaged or defective products as soon as possible after delivery; approved claims may qualify for a replacement or refund.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.3912
+        },
+        {
+          "rank": 2,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3646
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.349
+        },
+        {
+          "rank": 4,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.228
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.2198
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt",
+        "seller_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Approved damaged or defective product claims may qualify for a replacement or refund.\n\nSources:\n- return_policy.txt\n- seller_policy.txt",
+      "cited_sources": [
+        "return_policy.txt",
+        "seller_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "replacement",
+        "refund"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the available remedies (replacement or refund) for approved damaged or defective product claims and is fully supported by the retrieved context."
+    },
+    {
+      "id": 18,
+      "question": "What types of information must sellers provide accurately on the platform?",
+      "difficulty": "easy",
+      "expected_document": "seller_policy.txt",
+      "expected_supporting_info": "Sellers must provide accurate product information, pricing, stock information, and shipping details.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.6864
+        },
+        {
+          "rank": 2,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.6034
+        },
+        {
+          "rank": 3,
+          "filename": "seller_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5464
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3383
+        },
+        {
+          "rank": 5,
+          "filename": "payment_policy.txt",
+          "chunk_id": 0,
+          "score": 0.313
+        }
+      ],
+      "pipeline_selected_sources": [
+        "seller_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "product information, pricing, stock information, and shipping details.\n\nSources:\n- seller_policy.txt",
+      "cited_sources": [
+        "seller_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "pricing",
+        "stock information",
+        "shipping details"
+      ],
+      "total_key_concepts": 3,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately lists all the required types of information based directly on the retrieved context."
+    },
+    {
+      "id": 19,
+      "question": "What deadline or timeframe applies to seller order fulfillment?",
+      "difficulty": "medium",
+      "expected_document": "seller_policy.txt",
+      "expected_supporting_info": "Sellers should process orders within the expected processing period shown on the platform.",
+      "retrieval_status": "ok",
+      "recall_at_3": false,
+      "recall_at_5": true,
+      "reciprocal_rank": 0.25,
+      "first_relevant_rank": 4,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5667
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.5369
+        },
+        {
+          "rank": 3,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.507
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4801
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4475
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt",
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": false,
+      "answer_status": "generated",
+      "generated_answer": "Based on the provided document context, there is no mention of a specific deadline or timeframe that applies to seller order fulfillment.\n\nSources:\n- return_policy.txt\n- shipping_policy.txt",
+      "cited_sources": [
+        "return_policy.txt",
+        "shipping_policy.txt"
+      ],
+      "citation_match": false,
+      "matched_key_concepts": [],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 0.0,
+      "deterministic_criteria_passed": false,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": false,
+      "judge_rationale": "The generated answer claims there is no mention of seller processing time, but the retrieved context explicitly mentions seller processing in the context of delivery times."
+    },
+    {
+      "id": 20,
+      "question": "In which situations are sellers responsible for handling product returns?",
+      "difficulty": "medium",
+      "expected_document": "seller_policy.txt",
+      "expected_supporting_info": "Sellers may be responsible for return handling when products are defective, damaged, incorrectly delivered, or otherwise covered by applicable return conditions.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.6892
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.6149
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.5904
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5864
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5707
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt",
+        "seller_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Sellers may be responsible for return handling when products are defective, damaged, incorrectly delivered, or otherwise covered by the applicable return conditions.\n\nSources:\n- return_policy.txt\n- seller_policy.txt",
+      "cited_sources": [
+        "return_policy.txt",
+        "seller_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "defective",
+        "damaged",
+        "incorrectly delivered"
+      ],
+      "total_key_concepts": 3,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the context and expected supporting information regarding when sellers are responsible for handling returns."
+    },
+    {
+      "id": 21,
+      "question": "How are seller ratings created and why are they displayed?",
+      "difficulty": "medium",
+      "expected_document": "seller_policy.txt",
+      "expected_supporting_info": "Customers may provide ratings and reviews for products and sellers, and seller ratings may be used to provide customers with information about seller performance.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.54
+        },
+        {
+          "rank": 2,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4321
+        },
+        {
+          "rank": 3,
+          "filename": "seller_policy.txt",
+          "chunk_id": 2,
+          "score": 0.329
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.2565
+        },
+        {
+          "rank": 5,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 0,
+          "score": 0.2279
+        }
+      ],
+      "pipeline_selected_sources": [
+        "seller_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Customers may provide ratings and reviews for products and sellers. They are displayed to provide customers with information about seller performance.\n\nSources:\n- seller_policy.txt",
+      "cited_sources": [
+        "seller_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "ratings",
+        "seller performance"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the retrieved context and expected supporting info regarding how seller ratings are created and why they are displayed."
+    },
+    {
+      "id": 22,
+      "question": "What obligations do sellers have regarding product descriptions and quality?",
+      "difficulty": "medium",
+      "expected_document": "seller_policy.txt",
+      "expected_supporting_info": "Sellers are responsible for accurate product descriptions and specifications and must provide products that match their descriptions and meet applicable quality requirements.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.6868
+        },
+        {
+          "rank": 2,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.6606
+        },
+        {
+          "rank": 3,
+          "filename": "seller_policy.txt",
+          "chunk_id": 2,
+          "score": 0.4249
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3948
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.3788
+        }
+      ],
+      "pipeline_selected_sources": [
+        "seller_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Sellers have the following obligations regarding product descriptions and quality:\n- They must provide accurate product information, including product descriptions.\n- They are responsible for ensuring that product descriptions and specifications are accurate.\n- They are expected to provide products that match their descriptions and meet applicable quality requirements.\n\nSources:\n- seller_policy.txt",
+      "cited_sources": [
+        "seller_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "descriptions",
+        "quality requirements"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the retrieved context and expected supporting information regarding sellers' obligations for product descriptions and quality, and is fully grounded in the text."
+    },
+    {
+      "id": 23,
+      "question": "Do sellers have to follow platform rules beyond product listings?",
+      "difficulty": "easy",
+      "expected_document": "seller_policy.txt",
+      "expected_supporting_info": "Sellers must comply with platform policies and applicable requirements.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5365
+        },
+        {
+          "rank": 2,
+          "filename": "seller_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5256
+        },
+        {
+          "rank": 3,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5029
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.3132
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3024
+        }
+      ],
+      "pipeline_selected_sources": [
+        "seller_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Yes, sellers must comply with platform policies and applicable requirements.\n\nSources:\n- seller_policy.txt",
+      "cited_sources": [
+        "seller_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "platform policies",
+        "comply"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer directly addresses the question and accurately reflects the policy compliance requirement stated in the retrieved context."
+    },
+    {
+      "id": 24,
+      "question": "Which factors determine the shipping charges for an order?",
+      "difficulty": "easy",
+      "expected_document": "shipping_policy.txt",
+      "expected_supporting_info": "Shipping charges may vary depending on product size, weight, seller, delivery location, and shipping method.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5539
+        },
+        {
+          "rank": 2,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.5134
+        },
+        {
+          "rank": 3,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3798
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3693
+        },
+        {
+          "rank": 5,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.2947
+        }
+      ],
+      "pipeline_selected_sources": [
+        "return_policy.txt",
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Product size, weight, seller, delivery location, and shipping method.\n\nSources:\n- return_policy.txt\n- shipping_policy.txt",
+      "cited_sources": [
+        "return_policy.txt",
+        "shipping_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "size",
+        "weight",
+        "delivery location",
+        "shipping method"
+      ],
+      "total_key_concepts": 4,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately lists all the factors that determine shipping charges as stated in the retrieved context and expected supporting info."
+    },
+    {
+      "id": 25,
+      "question": "When are the applicable shipping charge and estimated delivery time shown to the customer?",
+      "difficulty": "easy",
+      "expected_document": "shipping_policy.txt",
+      "expected_supporting_info": "Both the applicable shipping charge and estimated delivery time are displayed during checkout.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 0,
+          "score": 0.6294
+        },
+        {
+          "rank": 2,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5798
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.4995
+        },
+        {
+          "rank": 4,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.4675
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3913
+        }
+      ],
+      "pipeline_selected_sources": [
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "During checkout.\n\nSources:\n- shipping_policy.txt",
+      "cited_sources": [
+        "shipping_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "checkout"
+      ],
+      "total_key_concepts": 1,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately states that both are shown during checkout, which is fully supported by the retrieved context."
+    },
+    {
+      "id": 26,
+      "question": "What operational factors can cause actual delivery time to differ from the estimate?",
+      "difficulty": "medium",
+      "expected_document": "shipping_policy.txt",
+      "expected_supporting_info": "Actual delivery time may vary because of seller processing, courier delays, weather conditions, or other operational factors.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5933
+        },
+        {
+          "rank": 2,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5228
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.4601
+        },
+        {
+          "rank": 4,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4055
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.2918
+        }
+      ],
+      "pipeline_selected_sources": [
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Seller processing, courier delays, weather conditions, or other operational factors.\n\nSources:\n- shipping_policy.txt",
+      "cited_sources": [
+        "shipping_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "courier delays",
+        "weather conditions",
+        "seller processing"
+      ],
+      "total_key_concepts": 3,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately lists the operational factors causing delivery time differences as stated in the retrieved context and expected info."
+    },
+    {
+      "id": 27,
+      "question": "How can customers monitor the progress of their shipment?",
+      "difficulty": "easy",
+      "expected_document": "shipping_policy.txt",
+      "expected_supporting_info": "Customers can track eligible orders using the tracking information provided after shipment.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.4897
+        },
+        {
+          "rank": 2,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.3888
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.3609
+        },
+        {
+          "rank": 4,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3392
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3364
+        }
+      ],
+      "pipeline_selected_sources": [
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Customers can track eligible orders using the tracking information provided after shipment.\n\nSources:\n- shipping_policy.txt",
+      "cited_sources": [
+        "shipping_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "tracking information",
+        "after shipment"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the retrieved context and correctly addresses the question by stating how customers can track their shipments."
+    },
+    {
+      "id": 28,
+      "question": "What action should a customer take if an order is significantly delayed beyond the estimated delivery period?",
+      "difficulty": "easy",
+      "expected_document": "shipping_policy.txt",
+      "expected_supporting_info": "Customers should contact support if an order is significantly delayed beyond the estimated delivery period.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.6658
+        },
+        {
+          "rank": 2,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 1,
+          "score": 0.5499
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.4556
+        },
+        {
+          "rank": 4,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3427
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 0,
+          "score": 0.3339
+        }
+      ],
+      "pipeline_selected_sources": [
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Contact support.\n\nSources:\n- shipping_policy.txt",
+      "cited_sources": [
+        "shipping_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "contact support"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 0.5,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the policy in the retrieved context that customers should contact support for delayed orders."
+    },
+    {
+      "id": 29,
+      "question": "What affects whether shipping is available for a specific product and address?",
+      "difficulty": "medium",
+      "expected_document": "shipping_policy.txt",
+      "expected_supporting_info": "Products are shipped to serviceable locations supported by the platform, and shipping availability may vary depending on the seller, product, and delivery location.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 0,
+          "score": 0.5639
+        },
+        {
+          "rank": 2,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4291
+        },
+        {
+          "rank": 3,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.4151
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.4051
+        },
+        {
+          "rank": 5,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.3572
+        }
+      ],
+      "pipeline_selected_sources": [
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Shipping availability may vary depending on the seller, product, and delivery location.\n\nSources:\n- shipping_policy.txt",
+      "cited_sources": [
+        "shipping_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "seller",
+        "delivery location"
+      ],
+      "total_key_concepts": 3,
+      "key_concept_coverage": 0.6667,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the details in the retrieved context and expected supporting info regarding what affects shipping availability."
+    },
+    {
+      "id": 30,
+      "question": "What should customers do when they receive an order with missing or incorrect items?",
+      "difficulty": "medium",
+      "expected_document": "shipping_policy.txt",
+      "expected_supporting_info": "Customers should report incorrect, damaged, or missing deliveries as soon as possible after receiving the order.",
+      "retrieval_status": "ok",
+      "recall_at_3": true,
+      "recall_at_5": true,
+      "reciprocal_rank": 1.0,
+      "first_relevant_rank": 1,
+      "top5_chunks": [
+        {
+          "rank": 1,
+          "filename": "shipping_policy.txt",
+          "chunk_id": 2,
+          "score": 0.5624
+        },
+        {
+          "rank": 2,
+          "filename": "seller_policy.txt",
+          "chunk_id": 1,
+          "score": 0.486
+        },
+        {
+          "rank": 3,
+          "filename": "seller_policy.txt",
+          "chunk_id": 0,
+          "score": 0.4833
+        },
+        {
+          "rank": 4,
+          "filename": "return_policy.txt",
+          "chunk_id": 2,
+          "score": 0.4736
+        },
+        {
+          "rank": 5,
+          "filename": "return_policy.txt",
+          "chunk_id": 3,
+          "score": 0.4354
+        }
+      ],
+      "pipeline_selected_sources": [
+        "seller_policy.txt",
+        "shipping_policy.txt"
+      ],
+      "pipeline_selected_expected_doc": true,
+      "answer_status": "generated",
+      "generated_answer": "Customers should report incorrect, damaged, or missing deliveries as soon as possible after receiving the order.\n\nSources:\n- seller_policy.txt\n- shipping_policy.txt",
+      "cited_sources": [
+        "seller_policy.txt",
+        "shipping_policy.txt"
+      ],
+      "citation_match": true,
+      "matched_key_concepts": [
+        "report",
+        "as soon as possible"
+      ],
+      "total_key_concepts": 2,
+      "key_concept_coverage": 1.0,
+      "deterministic_criteria_passed": true,
+      "judge_status": "evaluated",
+      "grounded_in_context": true,
+      "answer_correct": true,
+      "judge_rationale": "The generated answer accurately reflects the expected supporting info and is directly supported by the retrieved context."
+    }
+  ]
+}

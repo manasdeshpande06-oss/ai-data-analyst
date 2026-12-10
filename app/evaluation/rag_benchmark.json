@@ -1,0 +1,243 @@
+[
+  {
+    "id": 1,
+    "question": "When is payment authorization performed for a customer order?",
+    "difficulty": "easy",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "Payment authorization is performed when an order is placed.",
+    "required_key_concepts": ["authorization", "order is placed"]
+  },
+  {
+    "id": 2,
+    "question": "What happens to an order if payment authorization fails?",
+    "difficulty": "easy",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "An order may be cancelled if payment authorization fails.",
+    "required_key_concepts": ["cancelled", "fails"]
+  },
+  {
+    "id": 3,
+    "question": "What payment statuses can appear on an order?",
+    "difficulty": "easy",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "A payment may be marked as successful, pending, failed, or refunded.",
+    "required_key_concepts": ["successful", "pending", "failed", "refunded"]
+  },
+  {
+    "id": 4,
+    "question": "Through which payment channel are approved refunds generally processed?",
+    "difficulty": "medium",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "Approved refunds are generally processed through the original payment method where possible.",
+    "required_key_concepts": ["original payment method"]
+  },
+  {
+    "id": 5,
+    "question": "Why can the time required for a payment refund to appear vary?",
+    "difficulty": "medium",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "The time required for the refund to appear may vary depending on the payment provider or financial institution.",
+    "required_key_concepts": ["payment provider", "financial institution"]
+  },
+  {
+    "id": 6,
+    "question": "Are the same payment methods always available to every customer?",
+    "difficulty": "medium",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "Available payment methods may vary depending on location and transaction conditions.",
+    "required_key_concepts": ["location", "transaction conditions"]
+  },
+  {
+    "id": 7,
+    "question": "What security precautions must customers follow with payment credentials?",
+    "difficulty": "easy",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "Customers should not share passwords, payment credentials, or authentication codes with other people.",
+    "required_key_concepts": ["passwords", "payment credentials", "authentication codes"]
+  },
+  {
+    "id": 8,
+    "question": "Where can customers check the payment status of their order?",
+    "difficulty": "medium",
+    "expected_document": "payment_policy.txt",
+    "expected_supporting_info": "Customers can view the payment status associated with their order, which may be successful, pending, failed, or refunded.",
+    "required_key_concepts": ["payment status", "order"]
+  },
+  {
+    "id": 9,
+    "question": "How many days after receiving a product can a customer request a return?",
+    "difficulty": "easy",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "Customers may request a return within 30 days of receiving a product.",
+    "required_key_concepts": ["30 days", "receiving"]
+  },
+  {
+    "id": 10,
+    "question": "What condition must returned products generally be in for standard return eligibility?",
+    "difficulty": "medium",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "Products must generally be unused and in their original condition with the original packaging.",
+    "required_key_concepts": ["unused", "original condition", "original packaging"]
+  },
+  {
+    "id": 11,
+    "question": "What details are required when submitting a return request?",
+    "difficulty": "easy",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "Customers must provide the order ID and product information when submitting a return request, and the request is reviewed before approval.",
+    "required_key_concepts": ["order id", "product information"]
+  },
+  {
+    "id": 12,
+    "question": "When are refunds normally issued for approved product returns?",
+    "difficulty": "medium",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "Approved returns are eligible for a refund based on the amount paid and are normally processed after the returned product has been received and inspected.",
+    "required_key_concepts": ["received", "inspected"]
+  },
+  {
+    "id": 13,
+    "question": "Under what exception can non-returnable products be returned?",
+    "difficulty": "hard",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "Products marked as non-returnable are not eligible for standard returns unless the product is damaged or defective.",
+    "required_key_concepts": ["damaged", "defective"]
+  },
+  {
+    "id": 14,
+    "question": "Who may be responsible for return shipping if an item arrives damaged or incorrectly delivered?",
+    "difficulty": "medium",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "For products that are damaged, defective, or incorrectly delivered, the seller may be responsible for return shipping.",
+    "required_key_concepts": ["seller", "return shipping"]
+  },
+  {
+    "id": 15,
+    "question": "Who pays for return shipping when the return is not due to damage, defect, or wrong delivery?",
+    "difficulty": "hard",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "For other reasons, the customer may be responsible for return shipping costs.",
+    "required_key_concepts": ["customer", "return shipping"]
+  },
+  {
+    "id": 16,
+    "question": "What can exclude certain products from standard return eligibility even within the return window?",
+    "difficulty": "hard",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "Certain products may be excluded from return eligibility based on product category or seller-specific conditions, or marked as non-returnable.",
+    "required_key_concepts": ["product category", "seller-specific conditions"]
+  },
+  {
+    "id": 17,
+    "question": "What remedies are available for approved damaged or defective product claims?",
+    "difficulty": "medium",
+    "expected_document": "return_policy.txt",
+    "expected_supporting_info": "Customers should report damaged or defective products as soon as possible after delivery; approved claims may qualify for a replacement or refund.",
+    "required_key_concepts": ["replacement", "refund"]
+  },
+  {
+    "id": 18,
+    "question": "What types of information must sellers provide accurately on the platform?",
+    "difficulty": "easy",
+    "expected_document": "seller_policy.txt",
+    "expected_supporting_info": "Sellers must provide accurate product information, pricing, stock information, and shipping details.",
+    "required_key_concepts": ["pricing", "stock information", "shipping details"]
+  },
+  {
+    "id": 19,
+    "question": "What deadline or timeframe applies to seller order fulfillment?",
+    "difficulty": "medium",
+    "expected_document": "seller_policy.txt",
+    "expected_supporting_info": "Sellers should process orders within the expected processing period shown on the platform.",
+    "required_key_concepts": ["processing period", "platform"]
+  },
+  {
+    "id": 20,
+    "question": "In which situations are sellers responsible for handling product returns?",
+    "difficulty": "medium",
+    "expected_document": "seller_policy.txt",
+    "expected_supporting_info": "Sellers may be responsible for return handling when products are defective, damaged, incorrectly delivered, or otherwise covered by applicable return conditions.",
+    "required_key_concepts": ["defective", "damaged", "incorrectly delivered"]
+  },
+  {
+    "id": 21,
+    "question": "How are seller ratings created and why are they displayed?",
+    "difficulty": "medium",
+    "expected_document": "seller_policy.txt",
+    "expected_supporting_info": "Customers may provide ratings and reviews for products and sellers, and seller ratings may be used to provide customers with information about seller performance.",
+    "required_key_concepts": ["ratings", "seller performance"]
+  },
+  {
+    "id": 22,
+    "question": "What obligations do sellers have regarding product descriptions and quality?",
+    "difficulty": "medium",
+    "expected_document": "seller_policy.txt",
+    "expected_supporting_info": "Sellers are responsible for accurate product descriptions and specifications and must provide products that match their descriptions and meet applicable quality requirements.",
+    "required_key_concepts": ["descriptions", "quality requirements"]
+  },
+  {
+    "id": 23,
+    "question": "Do sellers have to follow platform rules beyond product listings?",
+    "difficulty": "easy",
+    "expected_document": "seller_policy.txt",
+    "expected_supporting_info": "Sellers must comply with platform policies and applicable requirements.",
+    "required_key_concepts": ["platform policies", "comply"]
+  },
+  {
+    "id": 24,
+    "question": "Which factors determine the shipping charges for an order?",
+    "difficulty": "easy",
+    "expected_document": "shipping_policy.txt",
+    "expected_supporting_info": "Shipping charges may vary depending on product size, weight, seller, delivery location, and shipping method.",
+    "required_key_concepts": ["size", "weight", "delivery location", "shipping method"]
+  },
+  {
+    "id": 25,
+    "question": "When are the applicable shipping charge and estimated delivery time shown to the customer?",
+    "difficulty": "easy",
+    "expected_document": "shipping_policy.txt",
+    "expected_supporting_info": "Both the applicable shipping charge and estimated delivery time are displayed during checkout.",
+    "required_key_concepts": ["checkout"]
+  },
+  {
+    "id": 26,
+    "question": "What operational factors can cause actual delivery time to differ from the estimate?",
+    "difficulty": "medium",
+    "expected_document": "shipping_policy.txt",
+    "expected_supporting_info": "Actual delivery time may vary because of seller processing, courier delays, weather conditions, or other operational factors.",
+    "required_key_concepts": ["courier delays", "weather conditions", "seller processing"]
+  },
+  {
+    "id": 27,
+    "question": "How can customers monitor the progress of their shipment?",
+    "difficulty": "easy",
+    "expected_document": "shipping_policy.txt",
+    "expected_supporting_info": "Customers can track eligible orders using the tracking information provided after shipment.",
+    "required_key_concepts": ["tracking information", "after shipment"]
+  },
+  {
+    "id": 28,
+    "question": "What action should a customer take if an order is significantly delayed beyond the estimated delivery period?",
+    "difficulty": "easy",
+    "expected_document": "shipping_policy.txt",
+    "expected_supporting_info": "Customers should contact support if an order is significantly delayed beyond the estimated delivery period.",
+    "required_key_concepts": ["contact support", "delayed"]
+  },
+  {
+    "id": 29,
+    "question": "What affects whether shipping is available for a specific product and address?",
+    "difficulty": "medium",
+    "expected_document": "shipping_policy.txt",
+    "expected_supporting_info": "Products are shipped to serviceable locations supported by the platform, and shipping availability may vary depending on the seller, product, and delivery location.",
+    "required_key_concepts": ["serviceable locations", "seller", "delivery location"]
+  },
+  {
+    "id": 30,
+    "question": "What should customers do when they receive an order with missing or incorrect items?",
+    "difficulty": "medium",
+    "expected_document": "shipping_policy.txt",
+    "expected_supporting_info": "Customers should report incorrect, damaged, or missing deliveries as soon as possible after receiving the order.",
+    "required_key_concepts": ["report", "as soon as possible"]
+  }
+]
+

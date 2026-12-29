@@ -240,7 +240,15 @@ class _FakeCursor:
             return
 
         if "SELECT dataset_id, owner_user_id, display_name, physical_table_name," in q and "FROM app_auth.datasets" in q:
-            if "WHERE dataset_type = 'demo' AND status = 'active'" in q:
+            if "WHERE (dataset_type = 'uploaded' AND owner_user_id = %s AND status = 'active')\n                       OR (dataset_type = 'demo' AND status = 'active' AND %s)" in q:
+                uid, demo_enabled = str(p[0]), bool(p[1])
+                for d in self.db.datasets.values():
+                    if (
+                        (d["dataset_type"] == "uploaded" and d["owner_user_id"] == uid and d["status"] == "active")
+                        or (d["dataset_type"] == "demo" and d["status"] == "active" and demo_enabled)
+                    ):
+                        self._rows.append(self._dataset_tuple(d))
+            elif "WHERE dataset_type = 'demo' AND status = 'active'" in q:
                 self._rows = [
                     self._dataset_tuple(d)
                     for d in self.db.datasets.values()
@@ -421,15 +429,7 @@ class TestRecruiterDemoMode(unittest.TestCase):
             )
             self.assertEqual(forbidden_q.status_code, 403)
 
-            # 5. Demo user cannot upload CSVs (403 Forbidden)
-            up_resp = client.post(
-                "/upload-csv",
-                files={"file": ("test.csv", b"a,b\n1,2\n", "text/csv")},
-                headers={"X-CSRF-Token": csrf},
-            )
-            self.assertEqual(up_resp.status_code, 403)
-
-            # 6. Demo user can query the demo dataset via actual AI Analyst & dashboard summary
+            # 5. Demo user can query the demo dataset via actual AI Analyst & dashboard summary
             with patch("app.dashboard.run_dashboard_query", return_value=[{
                 "total_revenue": 145101258.31,
                 "total_orders": 1000,
@@ -454,6 +454,175 @@ class TestRecruiterDemoMode(unittest.TestCase):
                 _, kwargs = mock_pipe.call_args
                 self.assertEqual(kwargs["dataset"], "ecommerce")
                 self.assertEqual(kwargs["user_context"]["role"], "demo")
+
+    def test_demo_user_csv_upload_list_query_delete_and_isolation(self):
+        client = TestClient(app, base_url="https://testserver")
+        p1, p2, p3, p4, p5 = self._with_patches()
+        with p1, p2, p3, p4, p5:
+            login_resp = client.post("/auth/demo")
+            self.assertEqual(login_resp.status_code, 200)
+            demo_uid = login_resp.json()["user"]["user_id"]
+            csrf = login_resp.json()["user"]["csrf_token"]
+
+            demo_ds_id = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+            demo_phys_table = datasets_store.build_user_physical_table_name(demo_uid, "uploaded_q4_metrics")
+            self.fake_schema[demo_phys_table] = {
+                "schema": "uploaded",
+                "row_count": 3,
+                "columns": [
+                    {"name": "region", "type": "text"},
+                    {"name": "revenue", "type": "numeric"},
+                ],
+            }
+
+            def _fake_ingest(upload_file, custom_table_name=None, owner_user_id=None):
+                # Ownership must match authenticated demo session ID, never user-supplied
+                self.assertEqual(str(owner_user_id), demo_uid)
+                self.db.add_uploaded_dataset(demo_ds_id, demo_uid, "Q4 Metrics", demo_phys_table)
+                return {
+                    "status": "success",
+                    "dataset_id": demo_ds_id,
+                    "display_name": "Q4 Metrics",
+                    "schema": "uploaded",
+                    "table_name": demo_phys_table,
+                    "rows_imported": 3,
+                    "columns": self.fake_schema[demo_phys_table]["columns"],
+                }
+
+            # 1. Demo user successfully uploads a CSV (CSRF required)
+            self.assertEqual(
+                client.post(
+                    "/upload-csv",
+                    files={"file": ("q4_metrics.csv", b"region,revenue\nNorth,100\n", "text/csv")},
+                ).status_code,
+                403,
+            )
+            with patch("app.main.ingest_csv_file", side_effect=_fake_ingest):
+                up_resp = client.post(
+                    "/upload-csv",
+                    files={"file": ("q4_metrics.csv", b"region,revenue\nNorth,100\n", "text/csv")},
+                    data={"table_name": "Q4 Metrics"},
+                    headers={"X-CSRF-Token": csrf},
+                )
+            self.assertEqual(up_resp.status_code, 200)
+            self.assertEqual(up_resp.json()["dataset_id"], demo_ds_id)
+
+            # 2. Demo user sees BOTH their uploaded dataset and shared ecommerce (never Alice's/Bob's)
+            listed = client.get("/dashboard/datasets").json()["datasets"]
+            listed_ids = {d["id"] for d in listed}
+            self.assertEqual(listed_ids, {demo_ds_id, "ecommerce"})
+            self.assertNotIn(self.normal_ds_id, listed_ids)
+            self.assertNotIn(self.other_ds_id, listed_ids)
+
+            uploaded_only = client.get("/uploaded-tables").json()["datasets"]
+            self.assertEqual([d["id"] for d in uploaded_only], [demo_ds_id])
+
+            # 3. Demo user can query & view overview of their uploaded CSV
+            with patch("app.dashboard._build_uploaded_overview", return_value={
+                "dataset": demo_ds_id,
+                "display_name": "Q4 Metrics",
+                "type": "uploaded",
+                "is_empty": False,
+                "row_count": 3,
+                "column_count": 2,
+                "columns": self.fake_schema[demo_phys_table]["columns"],
+                "kpis": [],
+                "trend": {"title": "", "rows": []},
+                "primary_chart": {"title": "", "rows": []},
+                "primary_breakdown": {"title": "", "columns": [], "rows": []},
+                "secondary_breakdown": {"title": "", "columns": [], "rows": []},
+                "column_stats": [],
+                "sample_records": {"title": "", "columns": [], "rows": []},
+                "suggested_questions": [],
+            }):
+                ov_resp = client.get(f"/dashboard/dataset-overview?dataset={demo_ds_id}")
+                self.assertEqual(ov_resp.status_code, 200)
+                self.assertEqual(ov_resp.json()["display_name"], "Q4 Metrics")
+
+            with patch("app.main.classify_intent_detailed", return_value={"intent": "DATA", "confidence": 0.99, "method": "RULE_BASED", "reason": "ok"}), \
+                 patch("app.main.run_query_pipeline", return_value={"sql": "SELECT COUNT(*) FROM ...", "columns": ["count"], "rows": [[3]], "insights": "3 rows."}) as mock_pipe:
+                q_resp = client.post(
+                    "/query",
+                    json={"question": "Total rows in Q4 Metrics", "dataset": demo_ds_id},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                self.assertEqual(q_resp.status_code, 200)
+                _, kwargs = mock_pipe.call_args
+                self.assertEqual(kwargs["dataset"], demo_phys_table)
+                self.assertEqual(kwargs["user_context"]["user_id"], demo_uid)
+
+            # 3b. When ecommerce is enabled and no dataset is specified, ecommerce remains default
+            with patch("app.main.classify_intent_detailed", return_value={"intent": "DATA", "confidence": 0.99, "method": "RULE_BASED", "reason": "ok"}), \
+                 patch("app.main.run_query_pipeline", return_value={"sql": "SELECT COUNT(*) FROM orders", "columns": ["count"], "rows": [[1000]], "insights": "1,000 orders."}) as mock_default:
+                q_default = client.post(
+                    "/query",
+                    json={"question": "How many orders?"},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                self.assertEqual(q_default.status_code, 200)
+                _, kwargs_default = mock_default.call_args
+                self.assertEqual(kwargs_default["dataset"], "ecommerce")
+
+            # 4. Shared demo delete keeps uploaded CSV listed and queryable independently
+            self.assertEqual(client.post("/dashboard/demo-dataset/delete", headers={"X-CSRF-Token": csrf}).status_code, 200)
+            after_demo_del = client.get("/dashboard/datasets").json()["datasets"]
+            self.assertEqual([d["id"] for d in after_demo_del], [demo_ds_id])
+
+            with patch("app.main.classify_intent_detailed", return_value={"intent": "DATA", "confidence": 0.99, "method": "RULE_BASED", "reason": "ok"}), \
+                 patch("app.main.run_query_pipeline", return_value={"sql": "SELECT 3", "columns": ["c"], "rows": [[3]], "insights": "3"}) as mock_pipe2:
+                q_implicit = client.post(
+                    "/query",
+                    json={"question": "Total rows"},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                self.assertEqual(q_implicit.status_code, 200)
+                _, kwargs2 = mock_pipe2.call_args
+                self.assertEqual(kwargs2["dataset"], demo_phys_table)
+
+            # 4b. With 2+ uploaded CSVs and ecommerce disabled, omitting dataset requires explicit selection (400)
+            demo_ds_id_2 = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+            demo_phys_table_2 = datasets_store.build_user_physical_table_name(demo_uid, "uploaded_q1_costs")
+            self.db.add_uploaded_dataset(demo_ds_id_2, demo_uid, "Q1 Costs", demo_phys_table_2)
+            with patch("app.main.classify_intent_detailed", return_value={"intent": "DATA", "confidence": 0.99, "method": "RULE_BASED", "reason": "ok"}):
+                ambig_q = client.post(
+                    "/query",
+                    json={"question": "Total rows"},
+                    headers={"X-CSRF-Token": csrf},
+                )
+                self.assertEqual(ambig_q.status_code, 400)
+                with client.stream("POST", "/query/stream", json={"question": "Total rows"}, headers={"X-CSRF-Token": csrf}) as ambig_stream:
+                    self.assertEqual(ambig_stream.status_code, 200)
+                    self.assertIn("400", "".join(ambig_stream.iter_text()))
+            self.assertEqual(client.delete(f"/dashboard/datasets/{demo_ds_id_2}", headers={"X-CSRF-Token": csrf}).status_code, 200)
+
+            # 5. Demo user cannot delete shared ecommerce or another user's dataset
+            self.assertEqual(
+                client.delete(f"/dashboard/datasets/{datasets_store.DEMO_DATASET_ID}", headers={"X-CSRF-Token": csrf}).status_code,
+                403,
+            )
+            self.assertEqual(
+                client.delete("/dashboard/datasets/ecommerce", headers={"X-CSRF-Token": csrf}).status_code,
+                403,
+            )
+            self.assertEqual(
+                client.delete(f"/dashboard/datasets/{self.normal_ds_id}", headers={"X-CSRF-Token": csrf}).status_code,
+                403,
+            )
+            self.assertEqual(
+                client.get(f"/dashboard/dataset-overview?dataset={self.other_ds_id}").status_code,
+                403,
+            )
+
+            # 6. Demo user CAN delete their own uploaded CSV
+            del_own = client.delete(f"/dashboard/datasets/{demo_ds_id}", headers={"X-CSRF-Token": csrf})
+            self.assertEqual(del_own.status_code, 200)
+            self.assertNotIn(demo_ds_id, self.db.datasets)
+            self.assertTrue(self.db.dropped_tables)
+            self.assertEqual(client.get("/dashboard/datasets").json()["datasets"], [])
+
+            # 7. Restoring shared ecommerce works cleanly afterward
+            self.assertEqual(client.post("/dashboard/demo-dataset/restore", headers={"X-CSRF-Token": csrf}).status_code, 200)
+            self.assertEqual([d["id"] for d in client.get("/dashboard/datasets").json()["datasets"]], ["ecommerce"])
 
     def test_delete_and_restore_demo_dataset_persistent_and_idempotent(self):
         client = TestClient(app, base_url="https://testserver")
@@ -617,10 +786,10 @@ class TestRecruiterDemoMode(unittest.TestCase):
             self.assertEqual(login_resp.status_code, 200)
             csrf = login_resp.json()["user"]["csrf_token"]
 
-            # Physical uploaded table name and unhyphenated UUID forms cannot bypass demo guard
+            # Physical uploaded table name owned by another user fails closed (404 without leaking existence)
             self.assertEqual(
                 client.get("/dashboard/dataset-overview?dataset=uploaded_u_11111111_alice_sales").status_code,
-                403,
+                404,
             )
             demo_uuid_no_hyphens = datasets_store.DEMO_DATASET_ID.replace("-", "")
             with patch("app.dashboard.run_dashboard_query", return_value=[]):

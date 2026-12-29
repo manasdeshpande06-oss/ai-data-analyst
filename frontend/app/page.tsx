@@ -1321,8 +1321,8 @@ export default function Home() {
                 {!activeDataset
                   ? isDemoUser
                     ? canRestoreDemo
-                      ? "Demo dataset removed"
-                      : "Select demo dataset"
+                      ? "Upload CSV or restore demo"
+                      : "Upload CSV or select demo"
                     : "Upload a CSV to begin"
                   : isUploadedActive
                     ? `Uploaded · ${activeDatasetInfo?.row_count ?? datasetOverview?.row_count ?? 0} rows`
@@ -1350,9 +1350,7 @@ export default function Home() {
               background: "white",
             }}
           >
-            <option value="">
-              {isDemoUser ? "Demo workspace overview..." : "Upload a new CSV dataset..."}
-            </option>
+            <option value="">Upload a new CSV dataset...</option>
             {userUploadedList.length > 0 && (
               <optgroup label="Your Uploaded Datasets">
                 {userUploadedList.map((ds) => (
@@ -1579,19 +1577,37 @@ export default function Home() {
                   <p className="page-subtitle">
                     {isDemoUser
                       ? canRestoreDemo
-                        ? "The demo dataset has been removed from your demo workspace. Restore it anytime to explore KPIs, SQL generation, and insights."
-                        : "Explore the live Demo: Original E-Commerce Database across KPIs, Data Explorer, AI Analyst, and Business Insights."
+                        ? "Upload your own CSV dataset below, or restore the shared Demo: Original E-Commerce Database anytime."
+                        : "Explore the live Demo: Original E-Commerce Database or upload your own CSV dataset for KPIs, SQL generation, and insights."
                       : "Upload your dataset and let AI uncover trends, answer questions, and turn raw data into actionable insights."}
                   </p>
                 </div>
               </div>
 
-              {!isDemoUser && (
               <div className="page-section">
                 <Panel
                   title="Start analysing your data"
                   subtitle="Upload a CSV file to generate your first AI-powered dashboard."
                 >
+                  {isDemoUser && (
+                    <div
+                      style={{
+                        marginTop: 14,
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        border: "1px solid #e6dcc8",
+                        background: "#fbf8f1",
+                        color: "#6e5630",
+                        fontSize: 12.5,
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <strong>Shared Recruiter Demo:</strong> All visitors using{" "}
+                      <em>Try Interactive Demo</em> share this workspace, so CSV datasets uploaded here
+                      will be visible to other recruiters until deleted. Do not upload sensitive or
+                      confidential data.
+                    </div>
+                  )}
                   <form
                     onSubmit={handleCsvUpload}
                     style={{
@@ -1727,9 +1743,8 @@ export default function Home() {
                   )}
                 </Panel>
               </div>
-              )}
 
-              {!isDemoUser && userUploadedList.length > 0 && (
+              {userUploadedList.length > 0 && (
                 <div className="page-section">
                   <Panel
                     title="Your uploaded datasets"
@@ -1880,15 +1895,13 @@ export default function Home() {
                 </div>
 
                 <div className="heading-actions">
-                  {!isDemoUser && (
-                    <button
-                      className="button"
-                      onClick={() => handleSelectDataset(null)}
-                    >
-                      <Upload size={17} />
-                      Upload new CSV
-                    </button>
-                  )}
+                  <button
+                    className="button"
+                    onClick={() => handleSelectDataset(null)}
+                  >
+                    <Upload size={17} />
+                    Upload new CSV
+                  </button>
                   {isDemoUser && isDemoActive && (
                     <button
                       type="button"
@@ -1901,7 +1914,7 @@ export default function Home() {
                       Delete Demo Dataset
                     </button>
                   )}
-                  {!isDemoUser && isUploadedActive && activeDatasetInfo && (
+                  {isUploadedActive && activeDatasetInfo && (
                     <button
                       type="button"
                       className="button"
@@ -2594,16 +2607,14 @@ export default function Home() {
                     }
                   >
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
-                      {!isDemoUser && (
-                        <button
-                          type="button"
-                          className="button button-primary"
-                          onClick={() => setPage("Overview")}
-                        >
-                          <Upload size={16} />
-                          Upload CSV dataset
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => setPage("Overview")}
+                      >
+                        <Upload size={16} />
+                        Upload CSV dataset
+                      </button>
                       {demoDatasetInfo ? (
                         <button
                           type="button"
@@ -2776,51 +2787,28 @@ export default function Home() {
               </p>
 
               <div className="page-section">
-                {isDemoUser ? (
-                  <Panel
-                    title="Demo Workspace Dataset"
-                    subtitle="Interactive demo accounts explore the existing Demo: Original E-Commerce Database. Sign up for a personal account to upload custom CSV files."
-                  >
-                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14, alignItems: "center" }}>
-                      {demoDatasetInfo ? (
-                        <>
-                          <button
-                            type="button"
-                            className={`button ${activeDataset === "ecommerce" ? "button-primary" : ""}`}
-                            onClick={() => handleSelectDataset("ecommerce")}
-                          >
-                            <Sparkles size={15} />
-                            Demo: Original E-Commerce
-                          </button>
-                          <button
-                            type="button"
-                            className="button"
-                            disabled={demoActionBusy}
-                            onClick={() => setConfirmDeleteDemoOpen(true)}
-                            style={{ color: "var(--danger)", borderColor: "#e2c2c2" }}
-                          >
-                            <Trash2 size={15} />
-                            Delete Demo Dataset
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          className="button button-primary"
-                          disabled={demoActionBusy}
-                          onClick={handleRestoreDemoDataset}
-                        >
-                          <RotateCcw size={15} />
-                          {demoActionBusy ? "Restoring..." : "Restore Demo Dataset"}
-                        </button>
-                      )}
-                    </div>
-                  </Panel>
-                ) : (
                 <Panel
                   title="Upload CSV dataset"
                   subtitle="Import a CSV file into PostgreSQL and ask natural-language questions about it."
                 >
+                  {isDemoUser && (
+                    <div
+                      style={{
+                        marginTop: 14,
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        border: "1px solid #e6dcc8",
+                        background: "#fbf8f1",
+                        color: "#6e5630",
+                        fontSize: 12.5,
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <strong>Shared Recruiter Demo:</strong> Uploads in demo mode are scoped to the
+                      shared demo account and may be seen by other visitors using{" "}
+                      <em>Try Interactive Demo</em>. Avoid uploading confidential data.
+                    </div>
+                  )}
                   <form
                     onSubmit={handleCsvUpload}
                     style={{
@@ -3004,8 +2992,60 @@ export default function Home() {
                       </div>
                     </div>
                   )}
+
+                  {isDemoUser && (
+                    <div
+                      style={{
+                        marginTop: 16,
+                        paddingTop: 14,
+                        borderTop: "1px solid var(--border)",
+                        display: "flex",
+                        gap: 10,
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                      }}
+                    >
+                      {demoDatasetInfo ? (
+                        <>
+                          {userUploadedList.length === 0 && (
+                            <button
+                              type="button"
+                              className={`button ${
+                                activeDataset === "ecommerce" ? "button-primary" : ""
+                              }`}
+                              style={{ minHeight: 34, fontSize: 12 }}
+                              onClick={() => handleSelectDataset("ecommerce")}
+                            >
+                              <Sparkles size={14} />
+                              Demo: Original E-Commerce
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={demoActionBusy}
+                            onClick={() => setConfirmDeleteDemoOpen(true)}
+                            style={{ minHeight: 34, fontSize: 12, color: "var(--danger)", borderColor: "#e2c2c2" }}
+                          >
+                            <Trash2 size={14} />
+                            Delete Demo Dataset
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          disabled={demoActionBusy}
+                          onClick={handleRestoreDemoDataset}
+                          style={{ minHeight: 34, fontSize: 12 }}
+                        >
+                          <RotateCcw size={14} />
+                          {demoActionBusy ? "Restoring..." : "Restore Demo Dataset"}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </Panel>
-                )}
               </div>
 
               <div className="page-section">
@@ -3108,16 +3148,14 @@ export default function Home() {
                     subtitle="Business Insights automatically generates column statistics, charts, and AI summaries once a dataset is active."
                   >
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
-                      {!isDemoUser && (
-                        <button
-                          type="button"
-                          className="button button-primary"
-                          onClick={() => setPage("Overview")}
-                        >
-                          <Upload size={16} />
-                          Upload CSV dataset
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="button button-primary"
+                        onClick={() => setPage("Overview")}
+                      >
+                        <Upload size={16} />
+                        Upload CSV dataset
+                      </button>
                       {demoDatasetInfo ? (
                         <button
                           type="button"

@@ -120,12 +120,6 @@ def resolve_authorized_dataset(
         except ValueError:
             canonical_ref = ref
 
-    if is_demo_user(current_user) and canonical_ref not in {"ecommerce", DEMO_DATASET_ID}:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Interactive demo access is restricted to the demo e-commerce dataset.",
-        )
-
     if canonical_ref in {"ecommerce", DEMO_DATASET_ID}:
         if is_demo_user(current_user) and not is_demo_dataset_enabled_for_user(current_user):
             raise HTTPException(
@@ -268,9 +262,6 @@ def list_user_datasets(current_user: dict[str, Any]) -> list[dict[str, Any]]:
     demo_mode = is_demo_user(current_user)
     demo_enabled = is_demo_dataset_enabled_for_user(current_user) if demo_mode else True
 
-    if demo_mode and not demo_enabled:
-        return []
-
     conn = get_auth_connection()
     try:
         with conn.cursor() as cursor:
@@ -281,9 +272,17 @@ def list_user_datasets(current_user: dict[str, Any]) -> list[dict[str, Any]]:
                            physical_schema, original_filename, row_count, column_count,
                            dataset_type, status, created_at
                     FROM app_auth.datasets
-                    WHERE dataset_type = 'demo' AND status = 'active'
-                    ORDER BY created_at DESC
-                    """
+                    WHERE (dataset_type = 'uploaded' AND owner_user_id = %s AND status = 'active')
+                       OR (dataset_type = 'demo' AND status = 'active' AND %s)
+                    ORDER BY
+                        CASE dataset_type
+                            WHEN 'uploaded' THEN 0
+                            WHEN 'demo' THEN 1
+                            ELSE 2
+                        END ASC,
+                        created_at DESC
+                    """,
+                    (user_id, demo_enabled),
                 )
             else:
                 cursor.execute(
@@ -365,8 +364,6 @@ def list_user_datasets(current_user: dict[str, Any]) -> list[dict[str, Any]]:
 
 def get_authorized_uploaded_tables(current_user: dict[str, Any]) -> set[str]:
     """Return physical table names of uploaded/legacy datasets accessible by current_user."""
-    if is_demo_user(current_user):
-        return set()
     user_id = str(current_user["user_id"])
     user_role = str(current_user.get("role", "user"))
     conn = get_auth_connection()
@@ -512,13 +509,7 @@ def restore_demo_dataset_for_user(current_user: dict[str, Any]) -> dict[str, Any
 
 
 def delete_user_uploaded_dataset(current_user: dict[str, Any], dataset_id: str) -> dict[str, Any]:
-    """Delete an uploaded CSV dataset strictly owned by a non-demo authenticated user."""
-    if is_demo_user(current_user):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Demo accounts cannot delete physical datasets.",
-        )
-
+    """Delete an uploaded CSV dataset strictly owned by the authenticated user."""
     raw_ref = (dataset_id or "").strip()
     if raw_ref.lower() in {"ecommerce", DEMO_DATASET_ID}:
         raise HTTPException(

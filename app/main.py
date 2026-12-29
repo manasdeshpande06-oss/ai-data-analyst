@@ -155,6 +155,12 @@ def _resolve_query_scope(current_user: dict, dataset_ref: Optional[str]):
         if is_demo_user(current_user):
             if is_demo_dataset_enabled_for_user(current_user):
                 return None, "ecommerce", set()
+            uploaded_tables = get_authorized_uploaded_tables(current_user)
+            if len(uploaded_tables) == 1:
+                only_table = next(iter(uploaded_tables))
+                return None, only_table, {only_table}
+            if len(uploaded_tables) > 1:
+                return None, "__AMBIGUOUS_UPLOADED__", uploaded_tables
             return None, None, set()
         return None, None, get_authorized_uploaded_tables(current_user)
     if resolved_ds["dataset_type"] == "demo":
@@ -163,8 +169,20 @@ def _resolve_query_scope(current_user: dict, dataset_ref: Optional[str]):
     return resolved_ds, phys, {phys}
 
 
-def _demo_data_blocked_for_user(current_user: dict, resolved_phys: Optional[str]) -> bool:
-    return is_demo_user(current_user) and resolved_phys is None
+def _demo_data_blocked_detail(current_user: dict, resolved_phys: Optional[str]) -> Optional[tuple[int, str]]:
+    if not is_demo_user(current_user):
+        return None
+    if resolved_phys == "__AMBIGUOUS_UPLOADED__":
+        return (
+            400,
+            "Multiple uploaded datasets exist. Please select an uploaded dataset or restore the Demo Dataset.",
+        )
+    if resolved_phys is None and not is_demo_dataset_enabled_for_user(current_user):
+        return (
+            404,
+            "Demo dataset has been removed from this workspace. Restore Demo Dataset or upload a CSV to query business data.",
+        )
+    return None
 
 
 @app.post("/query")
@@ -189,9 +207,10 @@ def query_data(
         # STEP 1: Classify intent
 
         t_intent0 = time.perf_counter()
+        intent_dataset = None if resolved_phys == "__AMBIGUOUS_UPLOADED__" else resolved_phys
         intent_result = classify_intent_detailed(
             question,
-            dataset=resolved_phys,
+            dataset=intent_dataset,
             allowed_uploaded_tables=allowed_uploaded,
         )
         intent = intent_result["intent"]
@@ -201,10 +220,11 @@ def query_data(
         # STEP 2: DATA
 
         if intent == "DATA":
-            if _demo_data_blocked_for_user(current_user, resolved_phys):
+            blocked = _demo_data_blocked_detail(current_user, resolved_phys)
+            if blocked:
                 raise HTTPException(
-                    status_code=404,
-                    detail="Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
+                    status_code=blocked[0],
+                    detail=blocked[1],
                 )
 
             result = run_query_pipeline(
@@ -251,10 +271,11 @@ def query_data(
         # STEP 4: HYBRID
 
         elif intent == "HYBRID":
-            if _demo_data_blocked_for_user(current_user, resolved_phys):
+            blocked = _demo_data_blocked_detail(current_user, resolved_phys)
+            if blocked:
                 raise HTTPException(
-                    status_code=404,
-                    detail="Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
+                    status_code=blocked[0],
+                    detail=blocked[1],
                 )
 
             result = run_hybrid_question(
@@ -389,18 +410,20 @@ def query_data_stream(
         try:
             yield _format_sse("phase", {"phase": "classifying", "message": "Understanding question..."})
 
+            intent_dataset = None if resolved_phys == "__AMBIGUOUS_UPLOADED__" else resolved_phys
             intent_result = classify_intent_detailed(
                 question,
-                dataset=resolved_phys,
+                dataset=intent_dataset,
                 allowed_uploaded_tables=allowed_uploaded,
             )
             intent = intent_result["intent"]
 
             if intent == "DATA":
-                if _demo_data_blocked_for_user(current_user, resolved_phys):
+                blocked = _demo_data_blocked_detail(current_user, resolved_phys)
+                if blocked:
                     yield _format_sse("error", {
-                        "detail": "Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
-                        "status_code": 404,
+                        "detail": blocked[1],
+                        "status_code": blocked[0],
                         "category": "dataset",
                     })
                     return
@@ -473,10 +496,11 @@ def query_data_stream(
                 return
 
             if intent == "HYBRID":
-                if _demo_data_blocked_for_user(current_user, resolved_phys):
+                blocked = _demo_data_blocked_detail(current_user, resolved_phys)
+                if blocked:
                     yield _format_sse("error", {
-                        "detail": "Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
-                        "status_code": 404,
+                        "detail": blocked[1],
+                        "status_code": blocked[0],
                         "category": "dataset",
                     })
                     return
@@ -600,11 +624,6 @@ def upload_csv(
     current_user: dict = Depends(verify_csrf),
 ):
     """Validate and ingest an uploaded CSV file into PostgreSQL for current_user."""
-    if is_demo_user(current_user):
-        raise HTTPException(
-            status_code=403,
-            detail="CSV upload is disabled in the interactive demo account. Create an account to upload your own datasets.",
-        )
     try:
         return ingest_csv_file(
             file,

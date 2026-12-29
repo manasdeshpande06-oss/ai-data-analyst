@@ -16,6 +16,8 @@ from app.auth import AUTH_ROUTER, get_current_user, verify_csrf
 from app.dashboard import router as dashboard_router
 from app.datasets_store import (
     get_authorized_uploaded_tables,
+    is_demo_dataset_enabled_for_user,
+    is_demo_user,
     list_user_datasets,
     resolve_authorized_dataset,
     user_context_from_user,
@@ -150,11 +152,19 @@ def _resolve_query_scope(current_user: dict, dataset_ref: Optional[str]):
     """Resolve physical dataset target and authorized table scope for query endpoints."""
     resolved_ds = resolve_authorized_dataset(current_user, dataset_ref, allow_none=True)
     if resolved_ds is None:
+        if is_demo_user(current_user):
+            if is_demo_dataset_enabled_for_user(current_user):
+                return None, "ecommerce", set()
+            return None, None, set()
         return None, None, get_authorized_uploaded_tables(current_user)
     if resolved_ds["dataset_type"] == "demo":
         return resolved_ds, "ecommerce", set()
     phys = resolved_ds["physical_table_name"]
     return resolved_ds, phys, {phys}
+
+
+def _demo_data_blocked_for_user(current_user: dict, resolved_phys: Optional[str]) -> bool:
+    return is_demo_user(current_user) and resolved_phys is None
 
 
 @app.post("/query")
@@ -191,6 +201,11 @@ def query_data(
         # STEP 2: DATA
 
         if intent == "DATA":
+            if _demo_data_blocked_for_user(current_user, resolved_phys):
+                raise HTTPException(
+                    status_code=404,
+                    detail="Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
+                )
 
             result = run_query_pipeline(
                 question,
@@ -236,6 +251,11 @@ def query_data(
         # STEP 4: HYBRID
 
         elif intent == "HYBRID":
+            if _demo_data_blocked_for_user(current_user, resolved_phys):
+                raise HTTPException(
+                    status_code=404,
+                    detail="Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
+                )
 
             result = run_hybrid_question(
                 question,
@@ -377,6 +397,13 @@ def query_data_stream(
             intent = intent_result["intent"]
 
             if intent == "DATA":
+                if _demo_data_blocked_for_user(current_user, resolved_phys):
+                    yield _format_sse("error", {
+                        "detail": "Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
+                        "status_code": 404,
+                        "category": "dataset",
+                    })
+                    return
                 yield _format_sse("phase", {"phase": "sql", "message": "Generating and running SQL..."})
                 payload = prepare_data_payload(
                     question,
@@ -446,6 +473,13 @@ def query_data_stream(
                 return
 
             if intent == "HYBRID":
+                if _demo_data_blocked_for_user(current_user, resolved_phys):
+                    yield _format_sse("error", {
+                        "detail": "Demo dataset has been removed from this workspace. Restore Demo Dataset to query business data.",
+                        "status_code": 404,
+                        "category": "dataset",
+                    })
+                    return
                 yield _format_sse("phase", {"phase": "hybrid", "message": "Analyzing database and policy documents..."})
                 branches = prepare_hybrid_branches(
                     question,
@@ -566,6 +600,11 @@ def upload_csv(
     current_user: dict = Depends(verify_csrf),
 ):
     """Validate and ingest an uploaded CSV file into PostgreSQL for current_user."""
+    if is_demo_user(current_user):
+        raise HTTPException(
+            status_code=403,
+            detail="CSV upload is disabled in the interactive demo account. Create an account to upload your own datasets.",
+        )
     try:
         return ingest_csv_file(
             file,

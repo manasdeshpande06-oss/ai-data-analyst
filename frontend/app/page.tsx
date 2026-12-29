@@ -13,10 +13,12 @@ import {
   Loader2,
   LogOut,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings2,
   Sparkles,
   Table2,
+  Trash2,
   TrendingUp,
   Upload,
   WifiOff,
@@ -45,6 +47,9 @@ import {
   checkHealth,
   type DashboardDataset,
   type DatasetOverviewResponse,
+  deleteDemoDataset,
+  deleteUploadedDataset,
+  type DemoStatus,
   getCurrentUser,
   getDashboardDatasets,
   getDashboardSummary,
@@ -58,6 +63,7 @@ import {
   getUploadedTables,
   logoutUser,
   type QueryResponse,
+  restoreDemoDataset,
   uploadCsvFile,
   type UploadCsvResponse,
   type UploadedDataset,
@@ -443,11 +449,21 @@ export default function Home() {
   const [systemInfo, setSystemInfo] = useState<any>(null);
 
   const [datasets, setDatasets] = useState<DashboardDataset[]>([]);
+  const [demoStatus, setDemoStatus] = useState<DemoStatus | null>(null);
   const [activeDataset, setActiveDataset] = useState<string | null>(null);
   const [datasetOverview, setDatasetOverview] =
     useState<DatasetOverviewResponse | null>(null);
   const [datasetInsights, setDatasetInsights] = useState<string>("");
   const [insightsLoading, setInsightsLoading] = useState<boolean>(false);
+  const [demoActionBusy, setDemoActionBusy] = useState<boolean>(false);
+  const [datasetNotice, setDatasetNotice] = useState<string>("");
+  const [datasetActionError, setDatasetActionError] = useState<string>("");
+  const [confirmDeleteDemoOpen, setConfirmDeleteDemoOpen] = useState<boolean>(false);
+  const [confirmDeleteUploaded, setConfirmDeleteUploaded] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [deletingUploadedId, setDeletingUploadedId] = useState<string | null>(null);
 
   const [dashboardError, setDashboardError] = useState("");
   const [sectionErrors, setSectionErrors] = useState<Record<string, string>>({});
@@ -474,6 +490,7 @@ export default function Home() {
   const csvInputRef = useRef<HTMLInputElement | null>(null);
   const dashboardReqRef = useRef(0);
   const streamAbortRef = useRef<AbortController | null>(null);
+  const demoAutoSelectedRef = useRef(false);
 
   const today = new Intl.DateTimeFormat("en-US", {
     weekday: "long",
@@ -555,6 +572,7 @@ export default function Home() {
 
       if (datasetsResult?.datasets) {
         setDatasets(datasetsResult.datasets);
+        setDemoStatus(datasetsResult.demo_status ?? null);
         setUploadedDatasets(
           datasetsResult.datasets
             .filter((d) => d.type === "uploaded" && d.table_name)
@@ -565,6 +583,34 @@ export default function Home() {
               columns: d.columns,
             }))
         );
+
+        const hasDemoDataset = datasetsResult.datasets.some((d) => d.id === "ecommerce");
+        const demoModeUser = Boolean(
+          datasetsResult.demo_status?.is_demo_user ||
+            currentUser?.is_demo ||
+            currentUser?.role === "demo"
+        );
+
+        if (demoModeUser && !demoAutoSelectedRef.current && !targetDataset && hasDemoDataset) {
+          demoAutoSelectedRef.current = true;
+          setActiveDataset("ecommerce");
+          return;
+        }
+
+        if (targetDataset === "ecommerce" && !hasDemoDataset) {
+          setActiveDataset(null);
+          setSummary(null);
+          setRevenue(null);
+          setProducts(null);
+          setOrders(null);
+          setRefunds(null);
+          setDatasetOverview(null);
+          setDatasetInsights("");
+          setOnline(healthOk || datasetsSettled.status === "fulfilled");
+          setLastUpdated(new Date().toLocaleTimeString());
+          setRefreshing(false);
+          return;
+        }
       }
 
       if (!targetDataset) {
@@ -703,7 +749,7 @@ export default function Home() {
       setRefreshing(false);
       loadInsights("ecommerce", reqId);
     },
-    [activeDataset, loadInsights, router]
+    [activeDataset, currentUser?.is_demo, currentUser?.role, loadInsights, router]
   );
 
   useEffect(() => {
@@ -749,8 +795,14 @@ export default function Home() {
     } finally {
       setCurrentUser(null);
       setDatasets([]);
+      setDemoStatus(null);
       setUploadedDatasets([]);
       setActiveDataset(null);
+      demoAutoSelectedRef.current = false;
+      setDatasetNotice("");
+      setDatasetActionError("");
+      setConfirmDeleteDemoOpen(false);
+      setConfirmDeleteUploaded(null);
       setMessages([]);
       setExplorerResult(null);
       setDatasetOverview(null);
@@ -771,6 +823,115 @@ export default function Home() {
     setActiveDataset(normalized);
     setExplorerResult(null);
     setChatError("");
+  }
+
+  async function handleDeleteDemoDataset() {
+    if (demoActionBusy) return;
+    setDemoActionBusy(true);
+    setDatasetNotice("");
+    setDatasetActionError("");
+    try {
+      const res = await deleteDemoDataset();
+      setConfirmDeleteDemoOpen(false);
+      if (res.demo_status) {
+        setDemoStatus(res.demo_status);
+      }
+      const wasNull = activeDataset === null;
+      setActiveDataset(null);
+      setSummary(null);
+      setRevenue(null);
+      setProducts(null);
+      setOrders(null);
+      setRefunds(null);
+      setDatasetOverview(null);
+      setDatasetInsights("");
+      setExplorerResult(null);
+      setDatasetNotice(
+        res.message ||
+          "Demo: Original E-Commerce Database was removed from your workspace. You can restore it anytime."
+      );
+      if (wasNull) {
+        await loadDashboard(null);
+      }
+    } catch (err) {
+      setConfirmDeleteDemoOpen(false);
+      if (err instanceof AuthRequiredError) {
+        router.replace("/login");
+        return;
+      }
+      setDatasetActionError(
+        err instanceof Error ? err.message : "Unable to delete the demo dataset."
+      );
+    } finally {
+      setDemoActionBusy(false);
+    }
+  }
+
+  async function handleRestoreDemoDataset() {
+    if (demoActionBusy) return;
+    setDemoActionBusy(true);
+    setDatasetNotice("");
+    setDatasetActionError("");
+    try {
+      const res = await restoreDemoDataset();
+      if (res.demo_status) {
+        setDemoStatus(res.demo_status);
+      }
+      demoAutoSelectedRef.current = true;
+      const alreadyEcommerce = activeDataset === "ecommerce";
+      setActiveDataset("ecommerce");
+      setDatasetNotice(
+        res.message || "Demo: Original E-Commerce Database has been restored."
+      );
+      if (alreadyEcommerce) {
+        await loadDashboard("ecommerce");
+      }
+    } catch (err) {
+      if (err instanceof AuthRequiredError) {
+        router.replace("/login");
+        return;
+      }
+      setDatasetActionError(
+        err instanceof Error ? err.message : "Unable to restore the demo dataset."
+      );
+    } finally {
+      setDemoActionBusy(false);
+    }
+  }
+
+  async function handleDeleteUploadedDataset(target: { id: string; name: string }) {
+    if (deletingUploadedId) return;
+    setDeletingUploadedId(target.id);
+    setDatasetNotice("");
+    setDatasetActionError("");
+    try {
+      const res = await deleteUploadedDataset(target.id);
+      setConfirmDeleteUploaded(null);
+      const wasActive =
+        activeDataset === target.id ||
+        activeDataset === res.table_name;
+      if (wasActive) {
+        setActiveDataset(null);
+        setDatasetOverview(null);
+        setDatasetInsights("");
+        setExplorerResult(null);
+      }
+      setDatasetNotice(res.message || `Dataset '${target.name}' has been deleted.`);
+      if (!wasActive || activeDataset === null) {
+        await loadDashboard(wasActive ? null : activeDataset);
+      }
+    } catch (err) {
+      setConfirmDeleteUploaded(null);
+      if (err instanceof AuthRequiredError) {
+        router.replace("/login");
+        return;
+      }
+      setDatasetActionError(
+        err instanceof Error ? err.message : "Unable to delete the dataset."
+      );
+    } finally {
+      setDeletingUploadedId(null);
+    }
   }
 
   useEffect(() => {
@@ -1082,6 +1243,12 @@ export default function Home() {
   const activeDatasetInfo = datasets.find((d) => d.id === activeDataset);
   const userUploadedList = datasets.filter((d) => d.type === "uploaded");
   const demoDatasetInfo = datasets.find((d) => d.id === "ecommerce");
+  const isDemoUser = Boolean(
+    demoStatus?.is_demo_user || currentUser?.is_demo || currentUser?.role === "demo"
+  );
+  const canRestoreDemo = Boolean(
+    isDemoUser && (demoStatus?.can_restore_demo || !demoDatasetInfo)
+  );
   const activeDatasetLabel = !activeDataset
     ? "No dataset selected"
     : activeDataset === "ecommerce"
@@ -1152,7 +1319,11 @@ export default function Home() {
               <div className="workspace-title">Active dataset</div>
               <div className="workspace-subtitle">
                 {!activeDataset
-                  ? "Upload a CSV to begin"
+                  ? isDemoUser
+                    ? canRestoreDemo
+                      ? "Demo dataset removed"
+                      : "Select demo dataset"
+                    : "Upload a CSV to begin"
                   : isUploadedActive
                     ? `Uploaded · ${activeDatasetInfo?.row_count ?? datasetOverview?.row_count ?? 0} rows`
                     : `Sample Demo · ${activeDatasetInfo?.table_count ?? 11} tables`}
@@ -1179,7 +1350,9 @@ export default function Home() {
               background: "white",
             }}
           >
-            <option value="">Upload a new CSV dataset...</option>
+            <option value="">
+              {isDemoUser ? "Demo workspace overview..." : "Upload a new CSV dataset..."}
+            </option>
             {userUploadedList.length > 0 && (
               <optgroup label="Your Uploaded Datasets">
                 {userUploadedList.map((ds) => (
@@ -1189,12 +1362,33 @@ export default function Home() {
                 ))}
               </optgroup>
             )}
-            <optgroup label="Sample / Demo Dataset">
-              <option value="ecommerce">
-                Demo: Original E-Commerce ({demoDatasetInfo?.row_count ?? 7095} rows)
-              </option>
-            </optgroup>
+            {demoDatasetInfo && (
+              <optgroup label="Sample / Demo Dataset">
+                <option value="ecommerce">
+                  Demo: Original E-Commerce ({demoDatasetInfo.row_count ?? 7095} rows)
+                </option>
+              </optgroup>
+            )}
           </select>
+          {canRestoreDemo && (
+            <button
+              type="button"
+              className="button"
+              disabled={demoActionBusy}
+              onClick={handleRestoreDemoDataset}
+              style={{
+                width: "100%",
+                justifyContent: "center",
+                fontSize: 12,
+                minHeight: 34,
+                borderColor: "var(--forest)",
+                color: "var(--forest)",
+              }}
+            >
+              <RotateCcw size={14} />
+              <span>{demoActionBusy ? "Restoring..." : "Restore Demo Dataset"}</span>
+            </button>
+          )}
         </div>
 
         <div className="nav-heading">WORKSPACE</div>
@@ -1224,7 +1418,23 @@ export default function Home() {
         <div className="sidebar-bottom">
           <div className="user-account-card">
             <div className="user-account-meta">
-              <div className="user-account-name">{currentUser.name}</div>
+              <div className="user-account-name" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                <span>{currentUser.name}</span>
+                {isDemoUser && (
+                  <span
+                    className="intent-tag"
+                    style={{
+                      marginBottom: 0,
+                      fontSize: 10,
+                      padding: "2px 6px",
+                      background: "#f3efe6",
+                      color: "#6e5630",
+                    }}
+                  >
+                    DEMO
+                  </span>
+                )}
+              </div>
               <div className="user-account-email">{currentUser.email}</div>
             </div>
             <button
@@ -1303,6 +1513,55 @@ export default function Home() {
         </header>
 
         <div className="content">
+          {datasetNotice && (
+            <div
+              style={{
+                marginBottom: 16,
+                padding: "12px 14px",
+                borderRadius: 8,
+                border: "1px solid #cce3d2",
+                background: "#f2f8f4",
+                color: "#166534",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+                fontSize: 13,
+              }}
+            >
+              <span>{datasetNotice}</span>
+              <button
+                type="button"
+                className="text-action"
+                onClick={() => setDatasetNotice("")}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {datasetActionError && (
+            <div
+              className="error-state"
+              style={{
+                marginBottom: 16,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <span>{datasetActionError}</span>
+              <button
+                type="button"
+                className="text-action"
+                onClick={() => setDatasetActionError("")}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {page === "Overview" && !activeDataset && (
             <>
               <div className="eyebrow">
@@ -1312,15 +1571,22 @@ export default function Home() {
               <div className="page-heading-row">
                 <div>
                   <h1 className="page-title">
-                    Your Data. Your Questions. Your Intelligence.
+                    {isDemoUser
+                      ? "Recruiter Interactive Demo Workspace"
+                      : "Your Data. Your Questions. Your Intelligence."}
                     <span className="title-mark">↗</span>
                   </h1>
                   <p className="page-subtitle">
-                    Upload your dataset and let AI uncover trends, answer questions, and turn raw data into actionable insights.
+                    {isDemoUser
+                      ? canRestoreDemo
+                        ? "The demo dataset has been removed from your demo workspace. Restore it anytime to explore KPIs, SQL generation, and insights."
+                        : "Explore the live Demo: Original E-Commerce Database across KPIs, Data Explorer, AI Analyst, and Business Insights."
+                      : "Upload your dataset and let AI uncover trends, answer questions, and turn raw data into actionable insights."}
                   </p>
                 </div>
               </div>
 
+              {!isDemoUser && (
               <div className="page-section">
                 <Panel
                   title="Start analysing your data"
@@ -1461,12 +1727,13 @@ export default function Home() {
                   )}
                 </Panel>
               </div>
+              )}
 
-              {userUploadedList.length > 0 && (
+              {!isDemoUser && userUploadedList.length > 0 && (
                 <div className="page-section">
                   <Panel
                     title="Your uploaded datasets"
-                    subtitle="Select a previously uploaded CSV dataset to open its dashboard."
+                    subtitle="Select a previously uploaded CSV dataset to open its dashboard or delete it."
                   >
                     <div
                       style={{
@@ -1477,15 +1744,32 @@ export default function Home() {
                       }}
                     >
                       {userUploadedList.map((ds) => (
-                        <button
+                        <div
                           key={ds.id}
-                          type="button"
-                          className="button"
-                          onClick={() => handleSelectDataset(ds.id)}
+                          style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                         >
-                          <Database size={15} />
-                          {ds.name} ({ds.row_count} rows)
-                        </button>
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() => handleSelectDataset(ds.id)}
+                          >
+                            <Database size={15} />
+                            {ds.name} ({ds.row_count} rows)
+                          </button>
+                          <button
+                            type="button"
+                            className="button"
+                            title={`Delete ${ds.name}`}
+                            aria-label={`Delete ${ds.name}`}
+                            disabled={deletingUploadedId === ds.id}
+                            onClick={() =>
+                              setConfirmDeleteUploaded({ id: ds.id, name: ds.name })
+                            }
+                            style={{ padding: "8px 10px", color: "var(--danger)" }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       ))}
                     </div>
                   </Panel>
@@ -1494,8 +1778,20 @@ export default function Home() {
 
               <div className="page-section">
                 <Panel
-                  title="Sample / Demo Dataset (Optional)"
-                  subtitle="Preview the platform using the built-in sample e-commerce database without uploading a file."
+                  title={
+                    isDemoUser
+                      ? canRestoreDemo
+                        ? "Demo Dataset Removed"
+                        : "Demo: Original E-Commerce Dataset"
+                      : "Sample / Demo Dataset (Optional)"
+                  }
+                  subtitle={
+                    isDemoUser
+                      ? canRestoreDemo
+                        ? "The demo dataset is currently unlinked from this demo workspace. Restore it without affecting shared data."
+                        : "Explore or safely remove the built-in e-commerce dataset from your interactive demo workspace."
+                      : "Preview the platform using the built-in sample e-commerce database without uploading a file."
+                  }
                 >
                   <div
                     style={{
@@ -1507,18 +1803,53 @@ export default function Home() {
                       marginTop: 14,
                     }}
                   >
-                    <span className="muted" style={{ fontSize: 13 }}>
-                      Sample E-Commerce Dataset · {demoDatasetInfo?.table_count ?? 11} tables ·{" "}
-                      {demoDatasetInfo?.row_count ?? 7095} rows (clearly marked as demo data)
-                    </span>
-                    <button
-                      type="button"
-                      className="button"
-                      onClick={() => handleSelectDataset("ecommerce")}
-                    >
-                      <Sparkles size={15} />
-                      Explore Demo Dataset
-                    </button>
+                    {demoDatasetInfo ? (
+                      <>
+                        <span className="muted" style={{ fontSize: 13 }}>
+                          Demo: Original E-Commerce · {demoDatasetInfo.table_count ?? 11} tables ·{" "}
+                          {demoDatasetInfo.row_count ?? 7095} rows (clearly marked as demo data)
+                        </span>
+                        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                          <button
+                            type="button"
+                            className="button button-primary"
+                            onClick={() => handleSelectDataset("ecommerce")}
+                          >
+                            <Sparkles size={15} />
+                            Explore Demo Dataset
+                          </button>
+                          {isDemoUser && (
+                            <button
+                              type="button"
+                              className="button"
+                              disabled={demoActionBusy}
+                              onClick={() => setConfirmDeleteDemoOpen(true)}
+                              style={{ color: "var(--danger)", borderColor: "#e2c2c2" }}
+                            >
+                              <Trash2 size={15} />
+                              Delete Demo Dataset
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <span className="muted" style={{ fontSize: 13 }}>
+                          Demo: Original E-Commerce Database is currently removed from this demo workspace.
+                        </span>
+                        {isDemoUser && (
+                          <button
+                            type="button"
+                            className="button button-primary"
+                            disabled={demoActionBusy}
+                            onClick={handleRestoreDemoDataset}
+                          >
+                            <RotateCcw size={15} />
+                            {demoActionBusy ? "Restoring..." : "Restore Demo Dataset"}
+                          </button>
+                        )}
+                      </>
+                    )}
                   </div>
                 </Panel>
               </div>
@@ -1549,13 +1880,43 @@ export default function Home() {
                 </div>
 
                 <div className="heading-actions">
-                  <button
-                    className="button"
-                    onClick={() => handleSelectDataset(null)}
-                  >
-                    <Upload size={17} />
-                    Upload new CSV
-                  </button>
+                  {!isDemoUser && (
+                    <button
+                      className="button"
+                      onClick={() => handleSelectDataset(null)}
+                    >
+                      <Upload size={17} />
+                      Upload new CSV
+                    </button>
+                  )}
+                  {isDemoUser && isDemoActive && (
+                    <button
+                      type="button"
+                      className="button"
+                      disabled={demoActionBusy}
+                      onClick={() => setConfirmDeleteDemoOpen(true)}
+                      style={{ color: "var(--danger)", borderColor: "#e2c2c2" }}
+                    >
+                      <Trash2 size={16} />
+                      Delete Demo Dataset
+                    </button>
+                  )}
+                  {!isDemoUser && isUploadedActive && activeDatasetInfo && (
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() =>
+                        setConfirmDeleteUploaded({
+                          id: activeDatasetInfo.id,
+                          name: activeDatasetLabel,
+                        })
+                      }
+                      style={{ color: "var(--danger)", borderColor: "#e2c2c2" }}
+                    >
+                      <Trash2 size={16} />
+                      Delete Dataset
+                    </button>
+                  )}
                   <button
                     className="button"
                     onClick={() => setPage("Data Explorer")}
@@ -2221,26 +2582,48 @@ export default function Home() {
               {!activeDataset && (
                 <div className="page-section">
                   <Panel
-                    title="Upload a dataset to get started"
-                    subtitle="No dataset is currently selected. Upload your CSV to ask natural-language data questions, or explore the optional demo dataset."
+                    title={
+                      isDemoUser && canRestoreDemo
+                        ? "Demo dataset is currently removed"
+                        : "Upload a dataset to get started"
+                    }
+                    subtitle={
+                      isDemoUser && canRestoreDemo
+                        ? "You can still ask company policy questions below, or restore the Demo: Original E-Commerce Database to ask data questions."
+                        : "No dataset is currently selected. Upload your CSV to ask natural-language data questions, or explore the optional demo dataset."
+                    }
                   >
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
-                      <button
-                        type="button"
-                        className="button button-primary"
-                        onClick={() => setPage("Overview")}
-                      >
-                        <Upload size={16} />
-                        Upload CSV dataset
-                      </button>
-                      <button
-                        type="button"
-                        className="button"
-                        onClick={() => handleSelectDataset("ecommerce")}
-                      >
-                        <Sparkles size={16} />
-                        Explore Demo Dataset
-                      </button>
+                      {!isDemoUser && (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          onClick={() => setPage("Overview")}
+                        >
+                          <Upload size={16} />
+                          Upload CSV dataset
+                        </button>
+                      )}
+                      {demoDatasetInfo ? (
+                        <button
+                          type="button"
+                          className="button"
+                          onClick={() => handleSelectDataset("ecommerce")}
+                        >
+                          <Sparkles size={16} />
+                          Explore Demo Dataset
+                        </button>
+                      ) : isDemoUser ? (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          disabled={demoActionBusy}
+                          onClick={handleRestoreDemoDataset}
+                        >
+                          <RotateCcw size={16} />
+                          {demoActionBusy ? "Restoring..." : "Restore Demo Dataset"}
+                        </button>
+                      ) : null}
                     </div>
                   </Panel>
                 </div>
@@ -2393,6 +2776,47 @@ export default function Home() {
               </p>
 
               <div className="page-section">
+                {isDemoUser ? (
+                  <Panel
+                    title="Demo Workspace Dataset"
+                    subtitle="Interactive demo accounts explore the existing Demo: Original E-Commerce Database. Sign up for a personal account to upload custom CSV files."
+                  >
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14, alignItems: "center" }}>
+                      {demoDatasetInfo ? (
+                        <>
+                          <button
+                            type="button"
+                            className={`button ${activeDataset === "ecommerce" ? "button-primary" : ""}`}
+                            onClick={() => handleSelectDataset("ecommerce")}
+                          >
+                            <Sparkles size={15} />
+                            Demo: Original E-Commerce
+                          </button>
+                          <button
+                            type="button"
+                            className="button"
+                            disabled={demoActionBusy}
+                            onClick={() => setConfirmDeleteDemoOpen(true)}
+                            style={{ color: "var(--danger)", borderColor: "#e2c2c2" }}
+                          >
+                            <Trash2 size={15} />
+                            Delete Demo Dataset
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          disabled={demoActionBusy}
+                          onClick={handleRestoreDemoDataset}
+                        >
+                          <RotateCcw size={15} />
+                          {demoActionBusy ? "Restoring..." : "Restore Demo Dataset"}
+                        </button>
+                      )}
+                    </div>
+                  </Panel>
+                ) : (
                 <Panel
                   title="Upload CSV dataset"
                   subtitle="Import a CSV file into PostgreSQL and ask natural-language questions about it."
@@ -2527,41 +2951,61 @@ export default function Home() {
                     </div>
                   )}
 
-                  {uploadedDatasets.length > 0 && (
+                  {userUploadedList.length > 0 && (
                     <div style={{ marginTop: 18 }}>
                       <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
                         Your uploaded datasets (click to switch active dashboard &amp; query context):
                       </div>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                        {uploadedDatasets.map((ds) => (
+                        {userUploadedList.map((ds) => (
+                          <div
+                            key={ds.id}
+                            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                          >
+                            <button
+                              type="button"
+                              className={`button ${
+                                activeDataset === ds.id || activeDataset === ds.table_name
+                                  ? "button-primary"
+                                  : ""
+                              }`}
+                              style={{ minHeight: 34, fontSize: 12 }}
+                              onClick={() => handleSelectDataset(ds.id)}
+                            >
+                              {ds.name} ({ds.row_count} rows)
+                            </button>
+                            <button
+                              type="button"
+                              className="button"
+                              title={`Delete ${ds.name}`}
+                              aria-label={`Delete ${ds.name}`}
+                              disabled={deletingUploadedId === ds.id}
+                              onClick={() =>
+                                setConfirmDeleteUploaded({ id: ds.id, name: ds.name })
+                              }
+                              style={{ minHeight: 34, padding: "6px 8px", color: "var(--danger)" }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        ))}
+                        {demoDatasetInfo && (
                           <button
-                            key={ds.table_name}
                             type="button"
                             className={`button ${
-                              activeDataset === ds.table_name
-                                ? "button-primary"
-                                : ""
+                              activeDataset === "ecommerce" ? "button-primary" : ""
                             }`}
                             style={{ minHeight: 34, fontSize: 12 }}
-                            onClick={() => handleSelectDataset(ds.table_name)}
+                            onClick={() => handleSelectDataset("ecommerce")}
                           >
-                            {ds.table_name} ({ds.row_count} rows)
+                            Demo: Original E-Commerce
                           </button>
-                        ))}
-                        <button
-                          type="button"
-                          className={`button ${
-                            activeDataset === "ecommerce" ? "button-primary" : ""
-                          }`}
-                          style={{ minHeight: 34, fontSize: 12 }}
-                          onClick={() => handleSelectDataset("ecommerce")}
-                        >
-                          Demo: Original E-Commerce
-                        </button>
+                        )}
                       </div>
                     </div>
                   )}
                 </Panel>
+                )}
               </div>
 
               <div className="page-section">
@@ -2656,26 +3100,44 @@ export default function Home() {
               {!activeDataset ? (
                 <div className="page-section">
                   <Panel
-                    title="Upload a dataset to get started"
+                    title={
+                      isDemoUser && canRestoreDemo
+                        ? "Restore the demo dataset to view Business Insights"
+                        : "Upload a dataset to get started"
+                    }
                     subtitle="Business Insights automatically generates column statistics, charts, and AI summaries once a dataset is active."
                   >
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginTop: 14 }}>
-                      <button
-                        type="button"
-                        className="button button-primary"
-                        onClick={() => setPage("Overview")}
-                      >
-                        <Upload size={16} />
-                        Upload CSV dataset
-                      </button>
-                      <button
-                        type="button"
-                        className="button"
-                        onClick={() => handleSelectDataset("ecommerce")}
-                      >
-                        <Sparkles size={16} />
-                        Explore Demo Dataset
-                      </button>
+                      {!isDemoUser && (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          onClick={() => setPage("Overview")}
+                        >
+                          <Upload size={16} />
+                          Upload CSV dataset
+                        </button>
+                      )}
+                      {demoDatasetInfo ? (
+                        <button
+                          type="button"
+                          className="button"
+                          onClick={() => handleSelectDataset("ecommerce")}
+                        >
+                          <Sparkles size={16} />
+                          Explore Demo Dataset
+                        </button>
+                      ) : isDemoUser ? (
+                        <button
+                          type="button"
+                          className="button button-primary"
+                          disabled={demoActionBusy}
+                          onClick={handleRestoreDemoDataset}
+                        >
+                          <RotateCcw size={16} />
+                          {demoActionBusy ? "Restoring..." : "Restore Demo Dataset"}
+                        </button>
+                      ) : null}
                     </div>
                   </Panel>
                 </div>
@@ -3202,6 +3664,117 @@ export default function Home() {
             </>
           )}
         </div>
+
+        {confirmDeleteDemoOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-demo-title"
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(24, 24, 22, 0.45)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 20,
+              zIndex: 60,
+            }}
+          >
+            <div
+              className="panel"
+              style={{ maxWidth: 460, width: "100%", padding: 24, boxShadow: "0 16px 40px rgba(0,0,0,0.16)" }}
+            >
+              <h2 id="delete-demo-title" className="panel-title" style={{ marginBottom: 8 }}>
+                Delete Demo Dataset?
+              </h2>
+              <p className="panel-description" style={{ fontSize: 13.5, lineHeight: 1.55 }}>
+                This will remove <strong>Demo: Original E-Commerce Database</strong> from your demo
+                workspace across Overview, Data Explorer, AI Analyst, and Business Insights. The
+                underlying shared e-commerce data will remain intact, and you can bring it back
+                anytime using <strong>Restore Demo Dataset</strong>.
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 20 }}>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={demoActionBusy}
+                  onClick={() => setConfirmDeleteDemoOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={demoActionBusy}
+                  onClick={handleDeleteDemoDataset}
+                  style={{
+                    background: "var(--danger)",
+                    borderColor: "var(--danger)",
+                    color: "white",
+                  }}
+                >
+                  {demoActionBusy ? "Removing..." : "Confirm Delete Demo Dataset"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {confirmDeleteUploaded && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-uploaded-title"
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(24, 24, 22, 0.45)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: 20,
+              zIndex: 60,
+            }}
+          >
+            <div
+              className="panel"
+              style={{ maxWidth: 460, width: "100%", padding: 24, boxShadow: "0 16px 40px rgba(0,0,0,0.16)" }}
+            >
+              <h2 id="delete-uploaded-title" className="panel-title" style={{ marginBottom: 8 }}>
+                Delete Uploaded Dataset?
+              </h2>
+              <p className="panel-description" style={{ fontSize: 13.5, lineHeight: 1.55 }}>
+                This will permanently remove your uploaded dataset{" "}
+                <strong>{confirmDeleteUploaded.name}</strong> and its database table. Other users&apos;
+                data and the shared demo dataset will not be affected.
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 20 }}>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={Boolean(deletingUploadedId)}
+                  onClick={() => setConfirmDeleteUploaded(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="button"
+                  disabled={Boolean(deletingUploadedId)}
+                  onClick={() => handleDeleteUploadedDataset(confirmDeleteUploaded)}
+                  style={{
+                    background: "var(--danger)",
+                    borderColor: "var(--danger)",
+                    color: "white",
+                  }}
+                >
+                  {deletingUploadedId ? "Deleting..." : "Confirm Delete"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

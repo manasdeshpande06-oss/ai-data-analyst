@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
-import { getCurrentUser, loginUser } from "@/lib/api";
+import { getCurrentUser, loginDemoAccount, loginUser } from "@/lib/api";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -11,6 +11,7 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [demoSubmitting, setDemoSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -52,6 +53,24 @@ export default function LoginPage() {
       setError(err instanceof Error ? err.message : "Unable to sign in.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleDemoLogin() {
+    if (submitting || demoSubmitting) return;
+    setError(null);
+    setDemoSubmitting(true);
+    try {
+      await loginDemoAccount();
+      router.replace("/");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to start interactive demo session."
+      );
+    } finally {
+      setDemoSubmitting(false);
     }
   }
 
@@ -116,10 +135,46 @@ export default function LoginPage() {
             />
           </div>
 
-          <button type="submit" className="auth-submit" disabled={submitting}>
+          <button
+            type="submit"
+            className="auth-submit"
+            disabled={submitting || demoSubmitting}
+          >
             {submitting ? "Signing in..." : "Sign in"}
           </button>
         </form>
+
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 14,
+            borderTop: "1px solid var(--border)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+          }}
+        >
+          <button
+            type="button"
+            className="button"
+            onClick={handleDemoLogin}
+            disabled={submitting || demoSubmitting}
+            style={{
+              width: "100%",
+              justifyContent: "center",
+              minHeight: 42,
+              fontWeight: 600,
+              borderColor: "var(--forest)",
+              color: "var(--forest)",
+              background: "#f4f8f5",
+            }}
+          >
+            {demoSubmitting ? "Opening Demo Workspace..." : "Try Interactive Demo"}
+          </button>
+          <div style={{ fontSize: 12, color: "var(--muted)", textAlign: "center" }}>
+            One-click recruiter preview using the live E-Commerce dataset — no signup needed.
+          </div>
+        </div>
 
         <div className="auth-footer">
           Don&apos;t have an account?{" "}

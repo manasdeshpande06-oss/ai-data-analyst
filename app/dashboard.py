@@ -10,10 +10,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 import psycopg2
 from psycopg2 import sql as pg_sql
 
-from app.auth import get_current_user
+from app.auth import get_current_user, verify_csrf
 from app.datasets_store import (
+    delete_demo_dataset_for_user,
+    delete_user_uploaded_dataset,
+    get_demo_dataset_status,
     list_user_datasets,
     resolve_authorized_dataset,
+    restore_demo_dataset_for_user,
     user_context_from_user,
 )
 from app.insight_generator import generate_insights
@@ -715,12 +719,63 @@ def _build_uploaded_overview(table_name, info, dataset_record=None):
 def list_dashboard_datasets(current_user: dict = Depends(get_current_user)):
     """Return only datasets authorized for the authenticated user."""
     try:
-        return {"datasets": list_user_datasets(current_user)}
+        return {
+            "datasets": list_user_datasets(current_user),
+            "demo_status": get_demo_dataset_status(current_user),
+        }
     except (psycopg2.Error, RuntimeError) as exc:
         logger.error("Failed to list dashboard datasets: %s", type(exc).__name__)
         raise HTTPException(
             status_code=503,
             detail="Dataset catalog is temporarily unavailable. Please try again shortly.",
+        ) from exc
+
+
+@router.post("/dashboard/demo-dataset/delete")
+def remove_demo_dataset_access(current_user: dict = Depends(verify_csrf)):
+    """Remove the demo dataset association from the demo account without altering shared tables."""
+    try:
+        return delete_demo_dataset_for_user(current_user)
+    except HTTPException:
+        raise
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Failed to remove demo dataset access: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Database service is temporarily unavailable. Please try again shortly.",
+        ) from exc
+
+
+@router.post("/dashboard/demo-dataset/restore")
+def restore_demo_dataset_access(current_user: dict = Depends(verify_csrf)):
+    """Restore the demo dataset association for the demo account idempotently."""
+    try:
+        return restore_demo_dataset_for_user(current_user)
+    except HTTPException:
+        raise
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Failed to restore demo dataset access: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Database service is temporarily unavailable. Please try again shortly.",
+        ) from exc
+
+
+@router.delete("/dashboard/datasets/{dataset_id}")
+def delete_uploaded_dataset(
+    dataset_id: str,
+    current_user: dict = Depends(verify_csrf),
+):
+    """Delete a user-owned uploaded CSV dataset (strictly forbidden for demo or shared data)."""
+    try:
+        return delete_user_uploaded_dataset(current_user, dataset_id)
+    except HTTPException:
+        raise
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Failed to delete uploaded dataset: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=503,
+            detail="Database service is temporarily unavailable. Please try again shortly.",
         ) from exc
 
 

@@ -22,8 +22,15 @@ export type AuthUser = {
   name: string;
   email: string;
   role: string;
+  is_demo?: boolean;
   created_at?: string | null;
   csrf_token?: string;
+};
+
+export type DemoStatus = {
+  is_demo_user: boolean;
+  demo_available: boolean;
+  can_restore_demo: boolean;
 };
 
 function readCookie(name: string): string | null {
@@ -427,6 +434,30 @@ export async function loginUser(input: {
   if (!response.ok) {
     throw new Error(await parseErrorDetail(response, "Invalid email or password."));
   }
+  const data = await resJsonOrThrow(response);
+  rememberCsrf(data?.user);
+  return data.user;
+}
+
+async function resJsonOrThrow(response: Response) {
+  return response.json();
+}
+
+export async function loginDemoAccount(): Promise<AuthUser> {
+  const response = await fetchWithTimeout(
+    `${API_URL}/auth/demo`,
+    {
+      method: "POST",
+      credentials: "include",
+      cache: "no-store",
+    },
+    DEFAULT_TIMEOUT_MS
+  );
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorDetail(response, "Unable to start interactive demo session.")
+    );
+  }
   const data = await response.json();
   rememberCsrf(data?.user);
   return data.user;
@@ -625,8 +656,71 @@ export async function askAnalystStream(
 
 export async function getDashboardDatasets(): Promise<{
   datasets: DashboardDataset[];
+  demo_status?: DemoStatus;
 }> {
-  return request<{ datasets: DashboardDataset[] }>("/dashboard/datasets");
+  return request<{ datasets: DashboardDataset[]; demo_status?: DemoStatus }>("/dashboard/datasets");
+}
+
+export async function deleteDemoDataset(): Promise<{
+  status: string;
+  dataset: string;
+  message: string;
+  demo_status?: DemoStatus;
+}> {
+  const response = await apiFetch("/dashboard/demo-dataset/delete", {
+    method: "POST",
+  });
+  if (response.status === 401) {
+    throw new AuthRequiredError();
+  }
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorDetail(response, "Unable to delete the demo dataset.")
+    );
+  }
+  return response.json();
+}
+
+export async function restoreDemoDataset(): Promise<{
+  status: string;
+  dataset: string;
+  message: string;
+  demo_status?: DemoStatus;
+}> {
+  const response = await apiFetch("/dashboard/demo-dataset/restore", {
+    method: "POST",
+  });
+  if (response.status === 401) {
+    throw new AuthRequiredError();
+  }
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorDetail(response, "Unable to restore the demo dataset.")
+    );
+  }
+  return response.json();
+}
+
+export async function deleteUploadedDataset(datasetId: string): Promise<{
+  status: string;
+  dataset_id: string;
+  display_name: string;
+  table_name: string;
+  message: string;
+}> {
+  const response = await apiFetch(
+    `/dashboard/datasets/${encodeURIComponent(datasetId)}`,
+    { method: "DELETE" }
+  );
+  if (response.status === 401) {
+    throw new AuthRequiredError();
+  }
+  if (!response.ok) {
+    throw new Error(
+      await parseErrorDetail(response, "Unable to delete the dataset.")
+    );
+  }
+  return response.json();
 }
 
 export async function getDatasetOverview(

@@ -246,32 +246,33 @@ class TestMigratedModules(unittest.TestCase):
         app.dependency_overrides[get_current_user] = lambda: user
         app.dependency_overrides[verify_csrf] = lambda: user
         try:
-            with patch("app.main.generate_answer", return_value="Return window is 30 days.\n\nSources:\n- return_policy.txt"):
-                resp = client.post("/query", json={"question": "What is the return policy?"})
-                self.assertEqual(resp.status_code, 200)
-                body = resp.json()
-                self.assertEqual(body["intent"], "DOCUMENT")
-                self.assertEqual(body["document_scope"], "shared_policy")
-                self.assertIn("Return window is 30 days.", body["answer"])
+            with patch("app.main.get_authorized_uploaded_tables", return_value=set()):
+                with patch("app.main.generate_answer", return_value="Return window is 30 days.\n\nSources:\n- return_policy.txt"):
+                    resp = client.post("/query", json={"question": "What is the return policy?"})
+                    self.assertEqual(resp.status_code, 200)
+                    body = resp.json()
+                    self.assertEqual(body["intent"], "DOCUMENT")
+                    self.assertEqual(body["document_scope"], "shared_policy")
+                    self.assertIn("Return window is 30 days.", body["answer"])
 
-            with patch("app.main.generate_answer_stream", return_value=iter(["Chunk A ", "Chunk B"])):
-                with client.stream("POST", "/query/stream", json={"question": "What is the return policy?"}) as s_resp:
-                    self.assertEqual(s_resp.status_code, 200)
-                    sse_body = "".join(s_resp.iter_text())
-                    self.assertIn("event: token", sse_body)
-                    self.assertIn("Chunk A ", sse_body)
-                    self.assertIn("event: done", sse_body)
+                with patch("app.main.generate_answer_stream", return_value=iter(["Chunk A ", "Chunk B"])):
+                    with client.stream("POST", "/query/stream", json={"question": "What is the return policy?"}) as s_resp:
+                        self.assertEqual(s_resp.status_code, 200)
+                        sse_body = "".join(s_resp.iter_text())
+                        self.assertIn("event: token", sse_body)
+                        self.assertIn("Chunk A ", sse_body)
+                        self.assertIn("event: done", sse_body)
 
-            with patch("app.main.generate_answer", side_effect=llm_client.LLMRateLimitError()):
-                rate_resp = client.post("/query", json={"question": "What is the return policy?"})
-                self.assertEqual(rate_resp.status_code, 429)
+                with patch("app.main.generate_answer", side_effect=llm_client.LLMRateLimitError()):
+                    rate_resp = client.post("/query", json={"question": "What is the return policy?"})
+                    self.assertEqual(rate_resp.status_code, 429)
 
-            with patch("app.main.generate_answer_stream", side_effect=llm_client.LLMAuthError()):
-                with client.stream("POST", "/query/stream", json={"question": "What is the return policy?"}) as err_stream:
-                    self.assertEqual(err_stream.status_code, 200)
-                    sse_err = "".join(err_stream.iter_text())
-                    self.assertIn("event: error", sse_err)
-                    self.assertIn("GEMINI_API_KEY", sse_err)
+                with patch("app.main.generate_answer_stream", side_effect=llm_client.LLMAuthError()):
+                    with client.stream("POST", "/query/stream", json={"question": "What is the return policy?"}) as err_stream:
+                        self.assertEqual(err_stream.status_code, 200)
+                        sse_err = "".join(err_stream.iter_text())
+                        self.assertIn("event: error", sse_err)
+                        self.assertIn("GEMINI_API_KEY", sse_err)
         finally:
             app.dependency_overrides.clear()
 

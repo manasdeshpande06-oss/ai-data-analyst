@@ -13,6 +13,7 @@ import secrets
 import threading
 import time
 import uuid
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -41,9 +42,72 @@ CSRF_HEADER_NAME = "X-CSRF-Token"
 
 ACCESS_TOKEN_TTL_SECONDS = int(os.getenv("AUTH_ACCESS_TTL_SECONDS", "900"))
 REFRESH_TOKEN_TTL_DAYS = int(os.getenv("AUTH_REFRESH_TTL_DAYS", "7"))
+DEMO_DATASET_ID = "00000000-0000-0000-0000-000000000001"
+DEMO_USER_EMAIL = (os.getenv("DEMO_USER_EMAIL") or "").strip().lower() or "demo@datrix.app"
+DEMO_USER_NAME = (os.getenv("DEMO_USER_NAME") or "").strip() or "Recruiter Demo"
+DEMO_AUTH_RATE_LIMIT = max(1, int((os.getenv("DEMO_AUTH_RATE_LIMIT") or "20").strip() or "20"))
+DEMO_AUTH_RATE_WINDOW_SECONDS = max(1, int((os.getenv("DEMO_AUTH_RATE_WINDOW_SECONDS") or "60").strip() or "60"))
+DEMO_GLOBAL_RATE_LIMIT = max(1, int((os.getenv("DEMO_GLOBAL_RATE_LIMIT") or "60").strip() or "60"))
+MAX_DEMO_RATE_KEYS = 2048
 
 _EPHEMERAL_SECRET = secrets.token_urlsafe(48)
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
+_DEMO_RATE_LOCK = threading.Lock()
+_DEMO_LOGIN_ATTEMPTS: dict[str, deque[float]] = {}
+
+
+def is_demo_mode_enabled() -> bool:
+    raw = (os.getenv("DEMO_MODE_ENABLED") or "true").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _extract_client_ip(request: Request) -> str:
+    vercel_ip = (request.headers.get("x-vercel-forwarded-for") or "").strip()
+    if vercel_ip:
+        first = vercel_ip.split(",")[0].strip()
+        if first:
+            return first[:64]
+    real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if real_ip:
+        return real_ip[:64]
+    forwarded = (request.headers.get("x-forwarded-for") or "").strip()
+    if forwarded:
+        last = forwarded.split(",")[-1].strip()
+        if last:
+            return last[:64]
+    if request.client and request.client.host:
+        return str(request.client.host)[:64]
+    return "unknown"
+
+
+def _enforce_demo_rate_limit(client_ip: str) -> None:
+    now = time.monotonic()
+    cutoff = now - DEMO_AUTH_RATE_WINDOW_SECONDS
+    with _DEMO_RATE_LOCK:
+        stale_keys = []
+        for ip_key, q in _DEMO_LOGIN_ATTEMPTS.items():
+            while q and q[0] <= cutoff:
+                q.popleft()
+            if not q:
+                stale_keys.append(ip_key)
+        for ip_key in stale_keys:
+            del _DEMO_LOGIN_ATTEMPTS[ip_key]
+
+        if client_ip not in _DEMO_LOGIN_ATTEMPTS and len(_DEMO_LOGIN_ATTEMPTS) >= MAX_DEMO_RATE_KEYS:
+            oldest_key = min(
+                _DEMO_LOGIN_ATTEMPTS,
+                key=lambda k: _DEMO_LOGIN_ATTEMPTS[k][-1] if _DEMO_LOGIN_ATTEMPTS[k] else 0.0,
+            )
+            del _DEMO_LOGIN_ATTEMPTS[oldest_key]
+
+        bucket = _DEMO_LOGIN_ATTEMPTS.setdefault(client_ip, deque())
+        if len(bucket) >= DEMO_AUTH_RATE_LIMIT:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many demo sign-in attempts. Please wait a moment and try again.",
+                headers={"Retry-After": str(DEMO_AUTH_RATE_WINDOW_SECONDS)},
+            )
+        bucket.append(now)
 
 
 def _get_signing_secret() -> bytes:
@@ -386,11 +450,13 @@ def _clear_auth_cookies(response: Response) -> None:
 
 
 def _serialize_user(user_row: dict[str, Any], csrf_token: Optional[str] = None) -> dict[str, Any]:
+    role = str(user_row["role"])
     payload: dict[str, Any] = {
         "user_id": str(user_row["id"]),
         "name": user_row["name"],
         "email": user_row["email"],
-        "role": user_row["role"],
+        "role": role,
+        "is_demo": role.lower() == "demo",
         "created_at": user_row["created_at"].isoformat() if user_row.get("created_at") else None,
     }
     if csrf_token:
@@ -480,6 +546,12 @@ def get_current_user(request: Request) -> dict[str, Any]:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session is no longer active. Please sign in again.",
+        )
+
+    if str(row[3]).lower() == "demo" and not is_demo_mode_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Interactive demo mode is currently disabled.",
         )
 
     return {
@@ -618,7 +690,7 @@ def login_user(payload: LoginRequest, response: Response):
             )
             row = cursor.fetchone()
 
-        if not row or not bool(row[5]) or not verify_password(payload.password, row[3]):
+        if not row or not bool(row[5]) or str(row[4]).lower() == "demo" or not verify_password(payload.password, row[3]):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password.",
@@ -641,6 +713,134 @@ def login_user(payload: LoginRequest, response: Response):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to complete sign in.",
+        ) from exc
+    finally:
+        conn.close()
+
+
+@AUTH_ROUTER.post("/demo")
+def login_demo_user(request: Request, response: Response):
+    """Authenticate a recruiter visitor into the isolated dedicated demo account."""
+    if not is_demo_mode_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Interactive demo mode is currently disabled.",
+        )
+
+    _enforce_demo_rate_limit(_extract_client_ip(request))
+
+    try:
+        conn = get_auth_connection()
+    except (psycopg2.Error, RuntimeError) as exc:
+        logger.error("Auth DB unavailable during demo sign-in: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is temporarily unavailable. Please try again shortly.",
+        ) from exc
+
+    demo_email = (os.getenv("DEMO_USER_EMAIL") or "").strip().lower() or DEMO_USER_EMAIL
+    demo_name = (os.getenv("DEMO_USER_NAME") or "").strip() or DEMO_USER_NAME
+
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, name, email, role, is_active, created_at
+                FROM app_auth.users
+                WHERE email = %s
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (demo_email,),
+            )
+            row = cursor.fetchone()
+
+            if row is None:
+                demo_user_id = str(uuid.uuid4())
+                unusable_hash = hash_password(secrets.token_urlsafe(32))
+                cursor.execute(
+                    """
+                    INSERT INTO app_auth.users (id, name, email, password_hash, role, is_active)
+                    VALUES (%s, %s, %s, %s, 'demo', TRUE)
+                    ON CONFLICT (email) DO UPDATE SET updated_at = NOW()
+                    RETURNING id, name, email, role, is_active, created_at
+                    """,
+                    (demo_user_id, demo_name, demo_email, unusable_hash),
+                )
+                row = cursor.fetchone()
+
+            if str(row[3]).lower() != "demo":
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Configured demo account conflicts with a non-demo user.",
+                )
+            if not bool(row[4]):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Demo account is currently disabled.",
+                )
+
+            cursor.execute(
+                """
+                DELETE FROM app_auth.user_sessions
+                WHERE user_id = %s AND expires_at < NOW()
+                """,
+                (str(row[0]),),
+            )
+            cursor.execute(
+                """
+                SELECT COUNT(*)
+                FROM app_auth.user_sessions
+                WHERE user_id = %s
+                  AND created_at > NOW() - (%s * INTERVAL '1 second')
+                """,
+                (str(row[0]), DEMO_AUTH_RATE_WINDOW_SECONDS),
+            )
+            recent_count_row = cursor.fetchone()
+            if recent_count_row and int(recent_count_row[0] or 0) >= DEMO_GLOBAL_RATE_LIMIT:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Interactive demo is temporarily busy. Please wait a moment and try again.",
+                    headers={"Retry-After": str(DEMO_AUTH_RATE_WINDOW_SECONDS)},
+                )
+
+            cursor.execute(
+                """
+                INSERT INTO app_auth.demo_dataset_access (user_id, dataset_id, is_enabled)
+                SELECT %s, dataset_id, TRUE
+                FROM app_auth.datasets
+                WHERE dataset_id = %s OR (dataset_type = 'demo' AND physical_table_name = 'ecommerce')
+                LIMIT 1
+                ON CONFLICT (user_id) DO NOTHING
+                """,
+                (str(row[0]), DEMO_DATASET_ID),
+            )
+
+        user_row = {
+            "id": row[0],
+            "name": row[1],
+            "email": row[2],
+            "role": row[3],
+            "created_at": row[5],
+        }
+        user_data = _create_session_for_user(conn, user_row, response)
+        return {"authenticated": True, "user": user_data}
+    except HTTPException:
+        conn.rollback()
+        raise
+    except psycopg2.Error as exc:
+        conn.rollback()
+        logger.error("Demo auth DB setup error (%s)", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Demo workspace is not ready yet. Ensure database demo migration has been applied.",
+        ) from exc
+    except Exception as exc:
+        conn.rollback()
+        logger.error("Unexpected error in demo login: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to start interactive demo session.",
         ) from exc
     finally:
         conn.close()
@@ -693,6 +893,13 @@ def refresh_session(request: Request, response: Response):
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Session expired or revoked.",
+                )
+
+            if str(row[5]).lower() == "demo" and not is_demo_mode_enabled():
+                _clear_auth_cookies(response)
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Interactive demo mode is currently disabled.",
                 )
 
             session_id = str(row[0])
@@ -801,13 +1008,15 @@ def logout_user(request: Request, response: Response):
 
 @AUTH_ROUTER.get("/me")
 def read_current_user(current_user: dict[str, Any] = Depends(get_current_user)):
+    role = str(current_user["role"])
     return {
         "authenticated": True,
         "user": {
             "user_id": current_user["user_id"],
             "name": current_user["name"],
             "email": current_user["email"],
-            "role": current_user["role"],
+            "role": role,
+            "is_demo": role.lower() == "demo",
             "created_at": current_user["created_at"].isoformat() if current_user.get("created_at") else None,
             "csrf_token": current_user["csrf_token"],
         },
